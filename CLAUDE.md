@@ -662,14 +662,6 @@ carried out: what is left should be what helps future work, not a record of how 
 
 ## Goals, in order
 
-**1 - FE/BE - Searching A - > B**
-The A → B form is done — the routes pane names both ends and searches on an explicit `Sök`; see "The routes
-pane query form" above. What remains is sharing such a route: a shared journey is the
-whole `Journey` object serialised, and `SharedRouteView` renders it through the same `SldJourney` component, so
-a stop-to-stop trip should already round-trip. Verify that before assuming it needs work.
-- Incidental benefit already banked: a journey planned from a named stop no longer embeds the sharer's GPS
-  position in the publicly readable `shared_route` payload.
-
 **3 - FE/BE, Bus tracking with push notification.** The most personally useful of these.
 A schematic of bus 117 — which now exists — where the user marks a specific bus as the one they intend to catch,
 and the backend sends a push notification when it passes a designated trigger stop. The use case is knowing when
@@ -692,6 +684,12 @@ integrating a map library (Leaflet or MapLibre) is part of this goal; the fronte
 
 The design notes worth keeping from these live in the GTFS chapter above. The rest is in the code.
 
+- **1 — FE/BE, Searching A → B.** The routes pane names both ends of the journey and searches on an explicit
+  `Sök`; the design notes are in "The routes pane query form" above. Sharing such a route needed no work of its
+  own: a shared journey is the whole `Journey` object serialised and `SharedRouteView` renders it through the
+  same `SldJourney` component, so a stop-to-stop trip round-trips exactly as a `Härifrån` one does.
+  - Incidental benefit: a journey planned from a named stop no longer embeds the sharer's GPS position in the
+    publicly readable `shared_route` payload.
 - **A/B — BE, GTFS pipeline and in-memory dataset.** Nightly download → unzip → parse → rebuild dataset →
   verify realtime feed. Five DB tables on natural GTFS keys; transaction design and the
   `entityManager.detach(entry)` lock-avoidance pattern are in the `GtfsParseService` class Javadoc.
