@@ -535,10 +535,28 @@ that `handleFocusChange` drops, since here the selection is the whole reason for
 from upstream.** A raw scheduled time would be wrong by exactly however late the vehicle is, which is when
 someone is looking. The delay is instead derived from the one thing the feed does give, position:
 `GtfsGeometryUtil.locateOnRoute()` is run a second time against the vehicle's **own** trip, the scheduled time
-at that point is interpolated, and the gap from the position report's timestamp is added to every remaining
-stop. Two guards stop a bad match producing a confident wrong number — a projection over 1000 m off the trip
-falls back to the plain timetable, and the delay is clamped to ±30 min.
+at that point is interpolated, and the gap from **the moment the vehicle was at that position** is added to
+every remaining stop. Two guards stop a bad match producing a confident wrong number — a projection over
+1000 m off the trip falls back to the plain timetable, and the delay is clamped to ±30 min.
 
+- **That moment is not the report's timestamp**, and the difference is the whole of `GtfsPositionAnchors`.
+  The train feed repeats one position for minutes at a time and sometimes refreshes the timestamp on it
+  anyway; every second of that gap would otherwise read as delay. The observation is therefore anchored to
+  the **position** — the first moment the feed sent these coordinates — and a restamp against unchanged
+  coordinates is ignored. Reported live as a train five minutes out where the platform sign said one, with
+  the countdown snapping to the truth as the train arrived. The bus feed never had the problem: live GPS,
+  positions every two seconds, `speed` populated. Measured numbers and the diagnostic that produced them are
+  under "Position freshness" in the backend's `CLAUDE.md`.
+- **The cost of anchoring is deliberate and asymmetric.** A vehicle genuinely standing still is
+  indistinguishable from a stale report, so its delay is frozen at the moment it stopped rather than growing
+  while it waits — an understatement that self-corrects the instant it moves, traded against an overstatement
+  of minutes that did not.
+- **The geometry is not where the error was**, which is worth knowing before optimising it. Replaying
+  `estimateDelay` against the real `shapes.txt` polyline for a full line 43 trip, for a train exactly on time,
+  gives a median error of +1 s and a p99 of +19 s — the chord-instead-of-track approximation costs seconds.
+  The same replay did find that 146 of 2487 shape points (6% of the route, all on Bålsta–Bro–Kungsängen–
+  Kallhäll, worst 1220 m) project beyond the 1000 m guard, where the correction silently switches off and the
+  raw timetable is served with nothing on the wire to say so. Not yet addressed.
 - **GTFS times are not clock times.** Hours run past 24, and the instant is built as *noon minus twelve hours*
   on the service date rather than midnight — that is the spec's definition and it is what survives a DST
   changeover, where the two differ by an hour.
