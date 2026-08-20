@@ -872,6 +872,32 @@ any of it. Same pattern as the departures pane: an `(i)` button opening a `Modal
 
 **5. Freshness**, as redefined above.
 
+**6. Notify when the realtime feed check fails.** Independent of the chain above and doable at any point,
+but best done alongside step 2, which is already in `SamtrafikenProvider`.
+
+`GtfsPipelineService.verifyRealtimeFeed()` catches a failed check, logs at ERROR and swallows it, so the
+realtime feed going away is **silent** — the first sign is live traffic quietly empty, or someone reading
+the log. The static feed has no such gap: its failure aborts the pipeline and fires
+`PushoverProvider.sendGtfsPipelineErrorNotification`. The asymmetry is backwards from where the risk is,
+since the static key is loud precisely because 50 calls a month exhausts instantly, while the realtime key
+is the one carrying the upgraded quota.
+
+- **Notify from inside the existing catch; do not rethrow.** The swallow is correct and the Javadoc says
+  why — the static pipeline has already succeeded by that point and a realtime outage is no reason to call
+  it into question. The bug is only that nothing is *said*. `sendNotification` swallows its own failures
+  too, so a call there cannot turn a logged problem into a thrown one.
+- **It fires on every restart, not once a day.** `runPipeline()` calls `verifyRealtimeFeed()`
+  unconditionally, past the per-date download guard, and runs on `ApplicationReadyEvent` as well as the
+  05:00 cron. So restarting three times while investigating an outage sends three notifications. Acceptable
+  as it stands — production is a manually started foreground process and restarts are rare — but it is a
+  choice, and the alternative is to notify only from the scheduled run.
+- **Name the feed in the message.** After step 2 there are two realtime fetches on two URLs, and
+  "realtime feed failed" stops being enough to act on. A new `sendGtfsRealtimeErrorNotification(feed,
+  message)` rather than reusing the pipeline-error method, which is about phases and would misreport this
+  as a pipeline failure when the pipeline in fact succeeded.
+- Whether the check should cover TripUpdates as well as VehiclePositions is part of step 2's design, not
+  this one — but the two questions want answering together.
+
 **Hard dependency one, and it must be done first within this goal:** `estimateDelay` returns `Duration.ZERO`
 both for a vehicle that is genuinely on time and for one whose projection exceeded `MAX_MATCH_METRES` and
 fell back to the raw timetable. Today that is invisible on the wire. An aggregate built over those zeros
