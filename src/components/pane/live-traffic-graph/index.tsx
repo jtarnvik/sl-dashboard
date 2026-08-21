@@ -2,7 +2,9 @@ import { useEffect, useMemo, useState } from 'react';
 
 import { LiveStop, LiveTrip, LiveVehicle, RouteData, RouteFocus } from '../../../types/backend';
 import { latenessLabel, latenessMinutes } from '../../../util/lateness.ts';
+import { stalenessDashes, stalenessLabel } from '../../../util/staleness.ts';
 import { LatenessBadge } from './lateness-badge';
+import { StalenessDashes } from './staleness-dashes';
 
 type LiveTrafficGraphProps = {
   routeData: RouteData | null;
@@ -277,6 +279,8 @@ type VehicleMarkerProps = {
   /** True when some other vehicle is selected — this one steps back rather than disappearing. */
   dimmed: boolean;
   onSelect: () => void;
+  /** The shared clock, so the staleness dashes grow between polls rather than only when data arrives. */
+  now: number;
 }
 
 /**
@@ -296,13 +300,21 @@ type VehicleMarkerProps = {
  * `util/lateness.ts` for when that is. The badge sits beside the name rather than inside it, so a long
  * destination shortens and the badge stays; and the `aria-label` says the same thing in words, since a
  * colour on a nested span is all a screen reader would otherwise get.
+ * <p>
+ * Under the name sit the staleness dashes, one per minute the drawn position is old — see
+ * `util/staleness.ts`. They are inside the pill rather than below it so they cannot cross its edge onto the
+ * page, which means the pill grows a little when they appear; it is centred on the vehicle by
+ * `-translate-y-1/2`, so that shifts the label by half the growth. Deliberate and imperceptible: the pill is
+ * a label in a lane, and the triangle is what marks the position.
  */
-function VehicleMarker({ vehicle, liveTrip, y, selected, dimmed, onSelect }: VehicleMarkerProps) {
+function VehicleMarker({ vehicle, liveTrip, y, selected, dimmed, onSelect, now }: VehicleMarkerProps) {
   const down = isDownwards(vehicle, liveTrip);
   const destination = destinationName(vehicle, liveTrip);
   const minutesLate = latenessMinutes(vehicle);
+  const dashes = stalenessDashes(vehicle, now);
   const label = `Visa tider för avgången mot ${destination}`
-    + (minutesLate === null ? '' : `, ${latenessLabel(minutesLate)}`);
+    + (minutesLate === null ? '' : `, ${latenessLabel(minutesLate)}`)
+    + (dashes === 0 ? '' : `, ${stalenessLabel(dashes)}`);
 
   function handleClick(event: React.MouseEvent) {
     event.stopPropagation();
@@ -338,7 +350,10 @@ function VehicleMarker({ vehicle, liveTrip, y, selected, dimmed, onSelect }: Veh
           } ${selected ? 'ring-2 ring-[#184fc2]/40' : ''}`}
           style={laneStyle(down, VEHICLE_LANE_OFFSET_REM)}
         >
-          <span className="truncate">{destination}</span>
+          <span className="flex min-w-0 flex-col">
+            <span className="truncate">{destination}</span>
+            {dashes > 0 && <StalenessDashes count={dashes} />}
+          </span>
           {minutesLate !== null && <LatenessBadge minutes={minutesLate} />}
         </button>
       )}
@@ -435,6 +450,7 @@ function Schematic({ liveTrip, vehicles, focus, favouriteStopIds, onToggleFavour
             selected={vehicle.tripId === selectedTripId}
             dimmed={selectedTripId !== null && vehicle.tripId !== selectedTripId}
             onSelect={() => onSelectVehicle(vehicle.tripId === selectedTripId ? null : vehicle.tripId)}
+            now={now}
           />
         ))}
       </div>

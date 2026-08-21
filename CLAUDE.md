@@ -835,55 +835,6 @@ nothing about a line — but they want building together, and they share `Pushov
   threshold on — and that comparison is exactly what the status page above is for, which is an argument for
   building the page before the alarm.
 
-**6 - FE/BE, Freshness on the live traffic view.**
-Split out of the completed lateness goal, which paired the two deliberately: lateness is a fact about the
-*network*, freshness a fact about *our knowledge* of it. Freshness says how much to trust everything else on
-screen, and it can be asked at all only because `GtfsPositionAnchors` tracks when a position was really
-observed rather than when the feed last stamped it.
-
-- **It cannot be "seconds since the position was observed"**, which was the original plan, with per-mode
-  thresholds off the measured medians (2 s buses, 29 s trains). Train positions are quantised by distance,
-  not sampled by time: the triangle jumps in large steps between stations and in smaller, more frequent ones
-  on the approach, which a fixed-interval feed on a decelerating train could not produce. So a train at line
-  speed mid-section is *legitimately* over a minute old and one on the approach is seconds old, with an
-  identically healthy feed. A time threshold would light up most trains in the middle of the map and go dark
-  near stations — brightest precisely where nothing is wrong. This also explains `speed` being 0.0 or ~-0.3
-  noise on every train while it is populated for buses: the train position is signalling data, not GPS.
-- Two ways out, the first recommended: **loss of contact only**, thresholded well above the longest plausible
-  block traversal — rare, and it earns "show nothing when everything is fine" honestly rather than by luck.
-  Or **express it as distance rather than time** — uncertainty is roughly age times line speed, so "this
-  triangle is good to ±2 km", which shrinks naturally into the station and answers the question actually
-  being asked: is the triangle where the train is?
-- **Opacity is already spoken for.** Selecting a vehicle dims the others, so freshness cannot also be opacity
-  however well fading suits "we are losing sight of it". Desaturation, or a hollow triangle past a threshold,
-  stays orthogonal to the existing dimming.
-- **Show nothing when everything is fine**, or it becomes decoration on an already dense schematic.
-- **Measured 2026-08-21, and it argues for retiring this goal.** Five minutes of polling, monitored
-  vehicles, age counted from when the coordinates last *changed* — which is exactly what `observedAt`
-  reports:
-
-  | mode | moved | restamped | frozen | median age | p90 | max |
-  |---|---|---|---|---|---|---|
-  | METRO | 544 | 94 | 543 | 41s | 175s | 297s |
-  | TRAIN | 104 | 184 | 282 | 32s | 112s | 195s |
-
-  Two things fall out. **The metro is not the live feed it was assumed to be** — it froze as often as the
-  trains and held positions longer, so this was never a trains-only problem. And **the distribution is
-  continuous from ten seconds to five minutes with no gap in it**, so there is nowhere for a
-  loss-of-contact threshold to sit: set it low and it marks half of all observations, set it above the
-  observed maximum and it never fires. That is the first bullet above, confirmed with numbers rather than
-  inferred from one line. (Sampled per observation rather than per vehicle, so a long freeze is counted
-  many times; the window also undercounts anything already stale when polling began.)
-- **Most of what this goal was for has already gone.** Freshness was meant to say how much to trust the
-  countdowns, and the countdowns no longer depend on position at all for any vehicle TripUpdates has
-  measured — which is most of them. What remains is a triangle that can be drawn in the wrong place, and
-  "Om vyn" already says so in words: when the triangle and the countdown disagree, trust the countdown.
-  Anchoring also makes a stale position fail *safely*, freezing the delay rather than inflating it.
-- If this is retired, **`LiveVehicle.observedAt` has no remaining consumer** and is a field on the wire
-  nothing reads. Either drop it or keep it deliberately as documentation of the anchoring.
-- **The "Om vyn" modal must gain a row for it** — that modal is the only explanation of this view's private
-  vocabulary, and this adds a visual channel to it.
-
 **7 - FE/BE, An aggregate lateness figure for a route group.**
 The last unbuilt piece of the lateness goal, and arguably its strongest part: one figure over all vehicles on
 the line — "+3 min i snitt (5 av 7 fordon)" — answers "how is the system doing" directly, where per-vehicle
@@ -935,6 +886,44 @@ The design notes worth keeping from these live in the GTFS chapter above. The re
     consistency check, and how late a 117 runs is a property of the line, not an opinion of the viewer.
 
   Freshness was part of this goal and is now goal 6; the aggregate figure is goal 7.
+- **6 — FE/BE, Staleness of the drawn position.** One 8×2px dash under a vehicle's destination per whole
+  minute its position is old, capped at three. Was "freshness", and the rename records what changed: the
+  original design marked positions as *unhealthy* past a threshold, and the measurement that killed it is
+  worth keeping —
+
+  | mode | moved | restamped | frozen | median age | p90 | max |
+  |---|---|---|---|---|---|---|
+  | METRO | 544 | 94 | 543 | 41s | 175s | 297s |
+  | TRAIN | 104 | 184 | 282 | 32s | 112s | 195s |
+
+  Five minutes of polling, 2026-08-21, age counted from when the coordinates last changed. **There is no gap
+  in that distribution**, so no threshold separates healthy from unhealthy: set one low and half of all
+  observations are marked, set it above the maximum and it never fires. The metro froze as often as the
+  trains, so it was never a trains-only problem either.
+
+  - **Reading it as uncertainty rather than as alarm is what made it buildable.** "This dot is three minutes
+    old" is a fact, and needs no threshold — only buckets. The behaviour that made an alarm indefensible,
+    loudest mid-section and silent at platforms, is *correct* for a statement about precision: a train
+    between stations really is drawn less exactly than one at a platform.
+  - **A vehicle at a stop shows nothing, however long its position has been unchanged.** It repeats its
+    coordinates because it is standing still, and its drawn position is then the most accurate it ever gets.
+    Without the exclusion the marker would be loudest where the truth is best known — at a terminus, where a
+    vehicle can sit ten minutes. `LiveVehicle.atStop` answers it in the backend, within 150 m of either stop
+    bounding the vehicle's segment; that distance is generous because the chain resolves to parent stations
+    while the vehicle sits at a platform. It needed `GtfsGeometryUtil.metresBetween` — `locateOnRoute`'s
+    `dist` cannot answer it, being near zero for any vehicle running normally between two stops.
+  - **No per-mode rule.** Buses report every couple of seconds and never reach a minute, so the data draws
+    the line by itself and a mode that changes behaviour needs no code change.
+  - **A row of dashes, not a stack**: countable at a glance to three, where hairlines stacked are not. It
+    also means the pill grows the same ~3px for one dash or three, so a pill does not jitter as it ages.
+  - **The dashes are inside the pill**, so they cannot cross its edge onto the page. The pill is centred on
+    the vehicle by `-translate-y-1/2`, so growing it shifts the label by half of 3px — accepted, since the
+    pill is a label in a lane and the triangle is what marks the position.
+  - **Still, where `ScanningUnderline` moves.** Same mark; motion means work in progress, stillness means a
+    position that has not moved either. "Om vyn" names the difference, because whoever learned the sliding
+    line first will otherwise read this as something happening.
+  - The clock was already there — the schematic ticks every 10s for the countdowns, so a dash can appear up
+    to ten seconds late and nothing new had to be scheduled.
 - **A/B — BE, GTFS pipeline and in-memory dataset.** Nightly download → unzip → parse → rebuild dataset →
   verify realtime feed. Five DB tables on natural GTFS keys; transaction design and the
   `entityManager.detach(entry)` lock-avoidance pattern are in the `GtfsParseService` class Javadoc.

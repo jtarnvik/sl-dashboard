@@ -185,6 +185,12 @@ export interface LiveVehicle {
    * drawn position is; on the train feed it runs to minutes.
    */
   observedAt?: number;
+  /**
+   * Whether the vehicle is standing at one of the stops it is drawn between. A position that has stopped
+   * changing is normally one going stale — but not this one, where it is instead as accurate as it ever
+   * gets, so anything reading `observedAt` as uncertainty must exclude these.
+   */
+  atStop?: boolean;
 }
 
 /**

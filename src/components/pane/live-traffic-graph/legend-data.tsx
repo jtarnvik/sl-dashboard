@@ -1,5 +1,6 @@
 import { LegendData } from '../../common/legend';
 import { LatenessBadge } from './lateness-badge';
+import { StalenessDashes } from './staleness-dashes';
 import {
   COUNTDOWN_CLASS,
   PILL_APPROACHING_CLASS,
@@ -50,6 +51,20 @@ export const vehicleSymbols: LegendData[] = [
     legend: <div>10 minuter sen eller mer</div>,
   },
   {
+    symbol: (
+      <span className={`${PILL_SHAPE_CLASS} ${PILL_VEHICLE_CLASS} inline-flex flex-col`}>
+        <span>Västerhaninge</span>
+        <StalenessDashes count={2} />
+      </span>
+    ),
+    legend: (
+      <div>
+        Positionen är två minuter gammal — ett streck per minut, som mest tre. Fordon som står vid en
+        hållplats får inga streck, och bussar hinner sällan få några alls.
+      </div>
+    ),
+  },
+  {
     symbol: <span className={`${PILL_SHAPE_CLASS} ${PILL_APPROACHING_CLASS}`}>+2 på väg</span>,
     legend: <div>Fordon på väg in i vyn, bortom den utritade sträckan</div>,
   },
@@ -84,6 +99,9 @@ export const legendCaveats: string[] = [
   'Förseningen mäts där fordonet senast passerade en hållplats. Den uppdateras alltså när fordonet '
   + 'kommer fram till nästa hållplats, inte löpande under vägen.',
   'Ingen förseningsmarkering visas under 3 minuter, och aldrig för fordon som går före tidtabellen.',
-  'Ett fordons utritade läge kan ligga efter det verkliga, tydligast för pendeltågen. När triangeln och '
-  + 'nedräkningen verkar säga olika saker är nedräkningen den att lita på.',
+  'Ett fordons utritade läge kan ligga efter det verkliga, tydligast för pendeltågen. Strecken under '
+  + 'destinationen visar hur gammal positionen är. När triangeln och nedräkningen verkar säga olika saker '
+  + 'är nedräkningen den att lita på — den bygger inte på positionen.',
+  'Strecken står stilla. Det rörliga strecket i avgångstavlan betyder något annat: att en avvikelsetext '
+  + 'just tolkas.',
 ];
