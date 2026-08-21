@@ -796,11 +796,24 @@ used the pair. It remains the natural source if TripUpdates is ever withdrawn, a
 already joins a departure row to a `trip_id`. Two probe stops at the ends of a focus window cover every
 vehicle inside it, within SL's 60-minute horizon.
 
-**1. Make the delay explicit and nullable on the wire.** Independent of step 0's answer, and still first.
-`GtfsPredictionUtil` computes the delay and then discards it once it is folded into the predictions, and the
-anchored instant already exists in `GtfsPositionAnchors`; both need surfacing on `LiveVehicle` rather than
-re-deriving. Carry a source tag alongside it — the candidates are TripUpdates, SL departures, geometry, and
-last-passed-stop — so a consumer can tell a measured zero from an assumed one.
+**1. Make the delay explicit and nullable on the wire. — DONE, 2026-08-21.** `GtfsPredictionUtil.predict`
+now returns a `VehiclePrediction(delay, delaySource, stopPredictions)` instead of the stop times alone, and
+`LiveVehicle` carries all three plus `observedAt`, the anchored moment from `GtfsPositionAnchors`. On the
+wire: `delaySeconds` (nullable), `delaySource`, `observedAt`.
+
+- **A null delay is the whole point.** `estimateDelay` used to return `Duration.ZERO` both for a punctual
+  vehicle and for one whose projection exceeded `MAX_MATCH_METRES`; it now returns null for the second, and
+  `departuresAhead` applies `Duration.ZERO` in its place so the timetable is still served uncorrected. A
+  measured zero and an absent measurement are no longer the same value anywhere — see hard dependency one
+  below, which this discharges.
+- **`DelaySource` declares only what something produces.** `GEOMETRY` today, `TRIP_UPDATES` for step 2. SL
+  departures and a last-passed-stop reworking of the geometry are named in the enum's Javadoc as considered
+  and unimplemented, rather than as constants nothing can ever return.
+- **`rebase()` in `GtfsRealtimeService` was rebuilt from `toBuilder()`.** It listed each field on a fresh
+  builder, so cropping a focused view would have silently dropped every field added here. Cropping must
+  change how much is sent and nothing else.
+- **`observedAt` cannot be re-derived downstream** — only the anchor map knows a restamped position from a
+  fresh one — so it rides on the vehicle even though nothing reads it until step 5.
 
 **2. Fetch `TripUpdates.pb` and read the delay off the last passed stop**, with the existing geometry as the
 fallback for the vehicles it cannot yet describe. It needs its own URL property — `samtrafiken.gtfs-realtime-url`
@@ -898,13 +911,12 @@ is the one carrying the upgraded quota.
 - Whether the check should cover TripUpdates as well as VehiclePositions is part of step 2's design, not
   this one — but the two questions want answering together.
 
-**Hard dependency one, and it must be done first within this goal:** `estimateDelay` returns `Duration.ZERO`
-both for a vehicle that is genuinely on time and for one whose projection exceeded `MAX_MATCH_METRES` and
-fell back to the raw timetable. Today that is invisible on the wire. An aggregate built over those zeros
-would read as a punctual network — the failure mode is confident and wrong, which is worse than absent.
-Line 43 hits it on 6% of its route (Bålsta–Bro–Kungsängen–Kallhäll, worst 1220 m), so it is not rare.
-`delay` therefore has to be nullable, or carry a "corrected / uncorrected" flag, before anything is
-summarised.
+**Hard dependency one — discharged by step 1.** `estimateDelay` returned `Duration.ZERO` both for a vehicle
+that was genuinely on time and for one whose projection exceeded `MAX_MATCH_METRES` and fell back to the raw
+timetable, and that was invisible on the wire. An aggregate built over those zeros would have read as a
+punctual network — confidently wrong, which is worse than absent — and line 43 hits the guard on 6% of its
+route (Bålsta–Bro–Kungsängen–Kallhäll, worst 1220 m), so it is not rare. The rule it leaves behind: **never
+count a null delay as a zero**, in an average, a threshold or a badge.
 
 **Hard dependency two — discharged by step 0 rather than fixed.** Kept because the reasoning still governs
 any fallback path, which is still the geometry: the sawtooth of observation 3 does not average away.

@@ -135,6 +135,15 @@ export interface StopPrediction {
 }
 
 /**
+ * Where a vehicle's `delaySeconds` came from, and therefore how far to trust it.
+ *
+ * `GEOMETRY` is interpolated here from the vehicle's projected position, so it is good to a minute or so
+ * and runs pessimistic just after a departure. `TRIP_UPDATES` is SL's own measurement at the last platform
+ * the vehicle passed, which is exact and steps rather than drifts.
+ */
+export type DelaySource = "TRIP_UPDATES" | "GEOMETRY";
+
+/**
  * One vehicle, placed on the chain: it is between `stops[segIdx]` and `stops[segIdx + 1]`,
  * `segmentFraction` (0..1) of the way along that segment. `distanceMetres` is how far the vehicle really is
  * from that segment — a large value means the geometric match is poor.
@@ -160,6 +169,22 @@ export interface LiveVehicle {
    * and then there are simply no countdowns to draw.
    */
   stopPredictions?: StopPrediction[];
+  /**
+   * How late the vehicle is running, in whole seconds, negative when it is early.
+   *
+   * **`null` is not zero.** Null means nothing could be measured; zero means the vehicle was measured and
+   * is on time. Anything that averages or thresholds these must skip the nulls rather than count them as
+   * punctual. Undefined for the same reason as `stopPredictions` — a backend older than the field.
+   */
+  delaySeconds?: number | null;
+  /** Where `delaySeconds` came from. Null exactly when the delay is. */
+  delaySource?: DelaySource | null;
+  /**
+   * When the vehicle was really at the position reported here, as epoch *seconds* — the moment the feed
+   * first sent these coordinates, which is not always `timestamp`. The gap between the two is how stale the
+   * drawn position is; on the train feed it runs to minutes.
+   */
+  observedAt?: number;
 }
 
 /**
