@@ -477,6 +477,31 @@ pill. Truncated ends get a ⋮ at the very end of the axis with the stops inset 
   from 10, nothing below and nothing for early running. The rule is `util/lateness.ts` and the drawing is
   `live-traffic-graph/lateness-badge/`; the two are split because the pill's `aria-label` must agree with the
   badge. Only an SL-measured delay is badged, never the geometric fallback — reasoning under Completed.
+- **Staleness dashes: one 8×2px dash under the destination per whole minute the drawn position is old**,
+  capped at three. Rule in `util/staleness.ts`, drawing in `live-traffic-graph/staleness-dashes/`, split for
+  the same reason the badge is. They state a fact about the drawing rather than warn about it, which is why
+  they are neutral white and carry no colour or escalation.
+  - **A vehicle at a stop shows nothing, however long its position has been unchanged.** It repeats its
+    coordinates because it is standing still, and the drawn position is then the most accurate it ever gets
+    — marking it would be loudest exactly where the truth is best known, at a terminus where a vehicle can
+    sit ten minutes. `LiveVehicle.atStop` decides it in the backend, within 150 m of either stop bounding
+    the vehicle's segment; generous because the chain resolves to parent stations while the vehicle sits at
+    a platform.
+  - **That needed `GtfsGeometryUtil.metresBetween`.** `locateOnRoute`'s `dist` cannot answer it — it is the
+    distance to the nearest point of a *segment*, so it is near zero for any vehicle running normally
+    between two stops. Do not reach for it here.
+  - **No per-mode rule.** Buses report every couple of seconds and never reach a minute, so the data draws
+    the line by itself and a mode whose feed changes needs no code change.
+  - **A row of dashes, not a stack.** Countable at a glance to three, and it means the pill grows the same
+    ~3px for one dash or for three — so a pill steps once and then holds, rather than jittering as its
+    position ages. They sit *inside* the pill so they cannot cross its edge onto the page; the pill is
+    centred by `-translate-y-1/2`, so that growth shifts the label by half of it, which is accepted because
+    the triangle is what marks the position.
+  - **Still, where `ScanningUnderline` moves.** Same mark: motion means work in progress in the departures
+    and deviations panes, stillness means a position that has not moved. "Om vyn" names the difference,
+    because whoever met the sliding line first will otherwise read these as something happening.
+  - No new timer — the schematic already ticks every 10s for the countdowns, so a dash can appear up to ten
+    seconds late.
 
 ### Vehicle selection and stop times
 
@@ -886,44 +911,10 @@ The design notes worth keeping from these live in the GTFS chapter above. The re
     consistency check, and how late a 117 runs is a property of the line, not an opinion of the viewer.
 
   Freshness was part of this goal and is now goal 6; the aggregate figure is goal 7.
-- **6 — FE/BE, Staleness of the drawn position.** One 8×2px dash under a vehicle's destination per whole
-  minute its position is old, capped at three. Was "freshness", and the rename records what changed: the
-  original design marked positions as *unhealthy* past a threshold, and the measurement that killed it is
-  worth keeping —
-
-  | mode | moved | restamped | frozen | median age | p90 | max |
-  |---|---|---|---|---|---|---|
-  | METRO | 544 | 94 | 543 | 41s | 175s | 297s |
-  | TRAIN | 104 | 184 | 282 | 32s | 112s | 195s |
-
-  Five minutes of polling, 2026-08-21, age counted from when the coordinates last changed. **There is no gap
-  in that distribution**, so no threshold separates healthy from unhealthy: set one low and half of all
-  observations are marked, set it above the maximum and it never fires. The metro froze as often as the
-  trains, so it was never a trains-only problem either.
-
-  - **Reading it as uncertainty rather than as alarm is what made it buildable.** "This dot is three minutes
-    old" is a fact, and needs no threshold — only buckets. The behaviour that made an alarm indefensible,
-    loudest mid-section and silent at platforms, is *correct* for a statement about precision: a train
-    between stations really is drawn less exactly than one at a platform.
-  - **A vehicle at a stop shows nothing, however long its position has been unchanged.** It repeats its
-    coordinates because it is standing still, and its drawn position is then the most accurate it ever gets.
-    Without the exclusion the marker would be loudest where the truth is best known — at a terminus, where a
-    vehicle can sit ten minutes. `LiveVehicle.atStop` answers it in the backend, within 150 m of either stop
-    bounding the vehicle's segment; that distance is generous because the chain resolves to parent stations
-    while the vehicle sits at a platform. It needed `GtfsGeometryUtil.metresBetween` — `locateOnRoute`'s
-    `dist` cannot answer it, being near zero for any vehicle running normally between two stops.
-  - **No per-mode rule.** Buses report every couple of seconds and never reach a minute, so the data draws
-    the line by itself and a mode that changes behaviour needs no code change.
-  - **A row of dashes, not a stack**: countable at a glance to three, where hairlines stacked are not. It
-    also means the pill grows the same ~3px for one dash or three, so a pill does not jitter as it ages.
-  - **The dashes are inside the pill**, so they cannot cross its edge onto the page. The pill is centred on
-    the vehicle by `-translate-y-1/2`, so growing it shifts the label by half of 3px — accepted, since the
-    pill is a label in a lane and the triangle is what marks the position.
-  - **Still, where `ScanningUnderline` moves.** Same mark; motion means work in progress, stillness means a
-    position that has not moved either. "Om vyn" names the difference, because whoever learned the sliding
-    line first will otherwise read this as something happening.
-  - The clock was already there — the schematic ticks every 10s for the countdowns, so a dash can appear up
-    to ten seconds late and nothing new had to be scheduled.
+- **6 — FE/BE, Staleness of the drawn position.** Dashes under a vehicle's destination saying how old its
+  drawn position is, so a triangle that lags reads as honest rather than broken. Design notes are in "The
+  schematic" above; the one to remember without reading them is that **a vehicle standing at a stop shows
+  nothing**, because its unchanged position is accurate rather than stale.
 - **A/B — BE, GTFS pipeline and in-memory dataset.** Nightly download → unzip → parse → rebuild dataset →
   verify realtime feed. Five DB tables on natural GTFS keys; transaction design and the
   `entityManager.detach(entry)` lock-avoidance pattern are in the `GtfsParseService` class Javadoc.
