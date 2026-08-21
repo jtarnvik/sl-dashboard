@@ -303,10 +303,11 @@ code: the feed's quirks, and the reasoning behind the live model and the schemat
 - **Static:** `https://opendata.samtrafiken.se/gtfs/sl/sl.zip`, published daily 03:00–07:00. Bronze tier,
   **50 calls/month** — which is why the DB is the durable cache and one download per day is a hard rule.
 - **Realtime, TripUpdates:** `https://opendata.samtrafiken.se/gtfs-rt/sl/TripUpdates.pb`, same key, same
-  quota, **not fetched by the application** as of 2026-08-20. Confirmed available on 2026-08-20 after this
-  file had asserted for months that it did not exist. It reports how late a vehicle *was* at the platforms
-  it has passed and nothing about where it is going — the full finding is under "GTFS-RT TripUpdates Feed"
-  in the backend `CLAUDE.md`.
+  quota, its own `samtrafiken.gtfs-trip-updates-url`. Confirmed available on 2026-08-20 after this file had
+  asserted for months that it did not exist, and polled alongside the positions since 2026-08-21. It reports
+  how late a vehicle *was* at the platforms it has passed; for trains it says nothing about where it is
+  going, while buses and the metro do carry forward predictions we have not adopted. The full finding is
+  under "GTFS-RT TripUpdates Feed" in the backend `CLAUDE.md`.
 - **Realtime, VehiclePositions:** `https://opendata.samtrafiken.se/gtfs-rt/sl/VehiclePositions.pb`. Upgraded July 2026 to
   **2,000,000 calls per rolling 30 days** — the two feeds have separate keys and separate tiers. Requires an
   `Accept-Encoding: gzip` header or the API returns 406.
@@ -536,13 +537,21 @@ that `handleFocusChange` drops, since here the selection is the whole reason for
 
 ### Predicted times (`GtfsPredictionUtil`, `GtfsTimeUtil`)
 
-**Only VehiclePositions is fetched, so no delay or predicted time arrives from upstream today.** A raw
-scheduled time would be wrong by exactly however late the vehicle is, which is when someone is looking. The
-delay is instead derived from the one thing that feed does give, position:
-`GtfsGeometryUtil.locateOnRoute()` is run a second time against the vehicle's **own** trip, the scheduled time
-at that point is interpolated, and the gap from **the moment the vehicle was at that position** is added to
-every remaining stop. Two guards stop a bad match producing a confident wrong number — a projection over
-1000 m off the trip falls back to the plain timetable, and the delay is clamped to ±30 min.
+**No predicted time arrives from upstream, for any mode**, so a stop time is always the timetable shifted by
+a delay: a raw scheduled time would be wrong by exactly however late the vehicle is, which is when someone is
+looking. **Where the delay comes from is `DelaySource`, and there are two sources.**
+
+SL's own measurement at the last platform the vehicle passed (`TRIP_UPDATES`) is preferred wherever there is
+one — recorded rather than inferred, with no distance guard and no mid-segment bias. The geometry
+(`GEOMETRY`) is the fallback and is still needed for the roughly one vehicle in ten that has only just left
+its origin: `GtfsGeometryUtil.locateOnRoute()` is run a second time against the vehicle's **own** trip, the
+scheduled time at that point is interpolated, and the gap from **the moment the vehicle was at that
+position** is added to every remaining stop. Two guards stop a bad geometric match producing a confident
+wrong number — a projection over 1000 m off the trip yields no delay at all, and a delay from either source
+is clamped to ±30 min.
+
+**A delay of null is not a delay of zero.** Null means nothing could be measured; zero means the vehicle was
+measured and is on time. Never average or threshold the two together.
 
 - **That moment is not the report's timestamp**, and the difference is the whole of `GtfsPositionAnchors`.
   The train feed repeats one position for minutes at a time and sometimes refreshes the timestamp on it
@@ -556,11 +565,9 @@ every remaining stop. Two guards stop a bad match producing a confident wrong nu
   indistinguishable from a stale report, so its delay is frozen at the moment it stopped rather than growing
   while it waits — an understatement that self-corrects the instant it moves, traded against an overstatement
   of minutes that did not.
-- **A better source for the delay now exists, and does not replace any of this.** `TripUpdates.pb` reports
-  SL's own measured delay at each platform a vehicle has passed (backend `CLAUDE.md`, "GTFS-RT TripUpdates
-  Feed"). It replaces `estimateDelay` — the projection, the 1000 m guard and the mid-segment bias all go —
-  but every stop *ahead* of the vehicle carries a zero delay and a raw timetable time, so the correction
-  machinery below stays exactly as it is. Only the number being applied changes hands.
+- **The anchoring above matters only to the geometric path now.** A measured delay is a platform reading and
+  owes nothing to when a position was observed, so `TRIP_UPDATES` vehicles are unaffected by a stale report —
+  which is most of them, and is why the trains improved most.
 - **The geometry is not where the error was**, which is worth knowing before optimising it. Replaying
   `estimateDelay` against the real `shapes.txt` polyline for a full line 43 trip, for a train exactly on time,
   gives a median error of +1 s and a p99 of +19 s — the chord-instead-of-track approximation costs seconds.
@@ -815,12 +822,38 @@ wire: `delaySeconds` (nullable), `delaySource`, `observedAt`.
 - **`observedAt` cannot be re-derived downstream** — only the anchor map knows a restamped position from a
   fresh one — so it rides on the vehicle even though nothing reads it until step 5.
 
-**2. Fetch `TripUpdates.pb` and read the delay off the last passed stop**, with the existing geometry as the
-fallback for the vehicles it cannot yet describe. It needs its own URL property — `samtrafiken.gtfs-realtime-url`
-names the VehiclePositions file specifically — and belongs in the same poll cycle as the positions, so the two
-views of a vehicle are never a cycle apart. **Never read `stop_updates[0]`**, and never average a zero from a
-stop ahead: that zero is the absence of a measurement, and mixing it in describes a punctual network that does
-not exist. Buses will mostly agree with the geometry, which is a free cross-check on the new source.
+**2. Fetch `TripUpdates.pb` and read the delay off the last passed stop. — DONE, 2026-08-21.**
+`SamtrafikenProvider.fetchTripUpdates()` is polled in the same cycle as the positions and cached with them in
+one `RealtimeSnapshot`, so the two views of a vehicle are never a cycle apart. `GtfsPredictionUtil.predict`
+prefers the measurement and falls back to the geometry, which is still needed — a vehicle that has only just
+left its origin has no passed platform to report. Backend mechanics are under "GTFS-RT TripUpdates Feed" in
+the backend `CLAUDE.md`; what belongs here is what the design turns on.
+
+- **The boundary is the stop sequence, never the clock — and this is the whole safety argument.** A row
+  ahead of the vehicle sits at its *timetable* time, which for a late vehicle has usually already passed, so
+  "the last row timed before now" reads that row's zero and reports the vehicle punctual. It fails exactly
+  for the vehicles worth badging. `GtfsPredictionUtil.measuredDelay` therefore takes the segment the geometry
+  already computed and asks `GtfsTripUpdate.delayAtOrBefore` for the last row at or before it. The probe
+  script's own `observed_delay()` uses the clock and is unsafe here; the application deliberately does not
+  follow it.
+- **Trains restate the timetable ahead; buses and the metro predict.** Measured 2026-08-21 over monitored
+  trips mid-journey: 0 of 15 trains had a real delay on a row ahead, against 7 of 7 buses and 42 of 42 metro
+  runs. The earlier "every stop ahead carries `delay = 0`" was a generalisation from one line 43 trip. Those
+  forward predictions are **unused and are a genuine improvement still on the table** — SL's own prediction
+  for the stop the vehicle is heading to, against our measurement at the stop behind it.
+- **No distance guard on the measured delay**, unlike the geometric one. The guard exists because
+  interpolating a scheduled time along a chord far from the track is meaningless; asking *which stops have
+  been passed* survives a poor projection easily. So the 6% of line 43 where the geometry gives up now gets
+  a delay after all, and the worst a bad match can do is serve a measurement a stop or two stale.
+- **A vehicle standing at a platform reads the stop before it.** It projects onto the segment it has just
+  finished, so its delay is one inter-stop interval stale even though SL has recorded the arrival. Advancing
+  to the next stop when a vehicle projects near it was the obvious fix and is wrong: a vehicle *approaching*
+  a stop looks identical, and that row is the timetable zero. Pinned by
+  `aVehicleStandingAtAPlatformReadsTheStopBeforeIt`.
+- **A trip updates failure costs the better number, not the view.** Positions take the poll cycle down with
+  them; trip updates return an empty map and every vehicle falls back to the geometry.
+- `verifyRealtimeFeed()` now checks both feeds separately, so one being down does not hide the state of the
+  other — the design question step 6 asked to settle. The notification itself is still step 6's.
 
 **3. Lateness display — per vehicle, inside the destination pill.** Two levels and nothing below the lower
 one: **3–9 min amber, 10+ min red, 0–2 min no marker at all.** Early running gets no marker either. Buses
@@ -1023,10 +1056,9 @@ The design notes worth keeping from these live in the GTFS chapter above. The re
 - **F — BE/FE, Vehicle selection and arrival times.** Click a vehicle on the schematic: the others dim and
   every stop ahead of it gets a countdown on its leader dash. A departure row for a monitored line opens the
   view on that line. Design notes are in "Vehicle selection and stop times" and "Predicted times" above; the
-  one thing to remember without reading them is that **the times are the timetable corrected by an observed
-  delay, because VehiclePositions is the only feed the backend asks.** (A TripUpdates feed does exist and
-  was found on 2026-08-20 — it supplies a better delay, but still no predicted times, so the correction
-  design here survives it. Goal 2.)
+  one thing to remember without reading them is that **the times are the timetable corrected by a delay,
+  because nothing upstream publishes a predicted time.** Where that delay comes from changed under goal 2
+  and the correction design did not.
 - **G — BE/FE, Resolve a departure row to a specific vehicle.** Clicking an en-route departure opens the live
   view with that vehicle selected, matched on content rather than id via
   `GET /api/protected/gtfs/resolve-trip`. Design notes are in "Resolving a departure row to a vehicle" above;
