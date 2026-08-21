@@ -16,7 +16,7 @@ import { ScanningUnderline } from '../../common/scanning-underline';
 import { MdInfoOutline } from 'react-icons/md';
 import { ModalDialog } from '../../common/modal-dialog';
 import { SLButton } from '../../common/sl-button';
-import { Legend } from '../departures/legend.tsx';
+import { Legend } from '../../common/legend';
 import { AbortControllerState } from '../../../types/communication.ts';
 import { Deviation } from '../../../types/deviations.ts';
 import { EnrichedDeviation, enrichDeviations, isShown, isValidDeviationText } from '../../../types/deviations-common.ts';

@@ -1,6 +1,13 @@
 import classNames from "classnames";
 
-interface LegendData {
+/**
+ * One row: the real symbol on the left, what it means on the right.
+ *
+ * `symbol` is meant to be the actual component the UI draws, not a picture of it — that is what stops a
+ * legend drifting from what it describes. See `pane/departures/legend-data.tsx` and
+ * `pane/live-traffic-graph/legend-data.tsx`, which both build their rows from live components.
+ */
+export interface LegendData {
   symbol: React.ReactNode,
   legend: React.ReactNode,
 }

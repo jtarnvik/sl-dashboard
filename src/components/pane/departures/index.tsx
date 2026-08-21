@@ -22,7 +22,7 @@ import {findRouteGroupForLine} from "../../../util/route-group.ts";
 import {sortDeparturesByDestination} from "../../../util/sorters.ts";
 import {Destination} from "./destination.tsx";
 import {destinations, scanLegend, symbols} from "./legend-data.tsx";
-import {Legend} from "./legend.tsx";
+import {Legend} from "../../common/legend";
 import "./index.css";
 import ErrorContext from "../../../contexts/error-context.ts";
 

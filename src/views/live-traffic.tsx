@@ -1,7 +1,7 @@
 import { useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate, useSearchParams } from 'react-router-dom';
-import { Listbox, ListboxButton, ListboxOption, ListboxOptions, Switch } from '@headlessui/react';
-import { MdClose, MdExpandMore, MdWarningAmber } from 'react-icons/md';
+import { Disclosure, DisclosureButton, DisclosurePanel, Listbox, ListboxButton, ListboxOption, ListboxOptions, Switch } from '@headlessui/react';
+import { MdClose, MdExpandMore, MdInfoOutline, MdWarningAmber } from 'react-icons/md';
 
 import { fetchGtfsDataStatus, fetchRouteData, fetchRouteGroups, saveFavouriteStops, saveLiveTrafficView } from '../communication/backend';
 import { MAX_FAVOURITE_STOPS } from '../communication/constant';
@@ -9,7 +9,10 @@ import { ErrorHandler } from '../components/error-handler';
 import { SLButton } from '../components/common/sl-button';
 import { View } from '../components/common/view';
 import { TransportationIconCommon } from '../components/common/line';
+import { Legend } from '../components/common/legend';
+import { ModalDialog } from '../components/common/modal-dialog';
 import { LiveTrafficGraph } from '../components/pane/live-traffic-graph';
+import { chainSymbols, legendCaveats, vehicleSymbols } from '../components/pane/live-traffic-graph/legend-data.tsx';
 import ErrorContext from '../contexts/error-context';
 import PageTitleContext from '../contexts/page-title-context';
 import { useUser, useUserLoginState, UserLoginState } from '../hook/use-user';
@@ -228,6 +231,9 @@ export function LiveTrafficView() {
    * poll replacing `routeData` every eight seconds.
    */
   const [selectedTripId, setSelectedTripId] = useState<string | null>(null);
+
+  /** Whether the "Om vyn" modal is open — the schematic's symbols and, more usefully, its limits. */
+  const [legendOpen, setLegendOpen] = useState<boolean>(false);
 
   /**
    * Why the departure row that led here could not be tied to a vehicle, when it could not. Comes from the
@@ -517,9 +523,30 @@ export function LiveTrafficView() {
         </div>
       )}
 
-      <div className="flex justify-end">
+      {/* DOM order puts the info button left of the way out, the same arrangement the departures pane uses. */}
+      <div className="flex items-center justify-end space-x-1">
+        <SLButton onClick={() => setLegendOpen(true)} thin><MdInfoOutline className="h-5 w-4" /></SLButton>
         <SLButton onClick={() => navigate('/')} thin>Tillbaka till startsidan</SLButton>
       </div>
+
+      <ModalDialog isOpen={legendOpen} onClose={() => setLegendOpen(false)} title="Om vyn" scrollable>
+        <Legend legendData={vehicleSymbols} title="Fordon" />
+        <Legend legendData={chainSymbols} title="Linjen" />
+        {/* Collapsed by default: the symbols answer "what am I looking at" and belong open, while the
+            details answer "how far should I trust it" and are read once. Open, they are most of the modal. */}
+        <Disclosure>
+          {/* `group` is what lets the chevron below react to the button's own data-open state. */}
+          <DisclosureButton className="group flex w-full cursor-pointer items-center font-semibold">
+            Detaljer
+            <MdExpandMore className="shrink-0 text-gray-500 transition-transform group-data-open:rotate-180" />
+          </DisclosureButton>
+          <DisclosurePanel>
+            {legendCaveats.map((caveat) => (
+              <p key={caveat} className="mt-1 text-sm text-gray-600">{caveat}</p>
+            ))}
+          </DisclosurePanel>
+        </Disclosure>
+      </ModalDialog>
     </View>
   );
 }

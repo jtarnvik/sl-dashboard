@@ -89,24 +89,30 @@ function countdownLabel(departureEpochSeconds: number, now: number): string {
 }
 
 /**
- * Shared pill shape. Real vehicles and approaching counts differ only in colour.
+ * The pill's shape alone, without the positioning that puts it on the axis. Split out so the legend can
+ * render a real pill in an ordinary row rather than reproducing its markup and drifting from it.
+ */
+export const PILL_SHAPE_CLASS = 'rounded-full px-2 py-0.5 text-xs';
+
+/**
+ * Shared pill shape, positioned. Real vehicles and approaching counts differ only in colour.
  * <p>
  * Note what is *not* here: `truncate`. A vehicle pill is a flex row of a name and possibly a lateness badge,
  * and truncating the row would clip the badge — which is the first thing to go on a phone, exactly when it
  * has something to say. The name span carries `truncate` instead, so the name shortens and the badge always
  * survives. The approaching pill has no such row and truncates itself.
  */
-const PILL_CLASS = 'absolute -translate-y-1/2 rounded-full px-2 py-0.5 text-xs';
+const PILL_CLASS = `absolute -translate-y-1/2 ${PILL_SHAPE_CLASS}`;
 
 /** A vehicle at a known position on the drawn chain. */
-const PILL_VEHICLE_CLASS = 'bg-[#184fc2] text-white';
+export const PILL_VEHICLE_CLASS = 'bg-[#184fc2] text-white';
 
 /**
  * A count of vehicles beyond the drawn chain. Muted like a disabled control, because unlike a vehicle pill
  * it marks no particular place — it sits at the truncation marker, not at a position on the line. The text
  * stays full-strength blue: white on a 40% background was too washed out to read.
  */
-const PILL_APPROACHING_CLASS = 'bg-[#184fc2]/25 text-[#184fc2]';
+export const PILL_APPROACHING_CLASS = 'bg-[#184fc2]/25 text-[#184fc2]';
 
 /** How far a label sits from the axis. Approaching counts stand further out than vehicles at real positions. */
 const VEHICLE_LANE_OFFSET_REM = 1.25;
@@ -164,7 +170,7 @@ function TruncationMarker({ y, approaching, fromBelow }: TruncationMarkerProps) 
  */
 const COUNTDOWN_LANE_OFFSET_REM = 0.75;
 
-const COUNTDOWN_CLASS = 'shrink-0 text-xs tabular-nums text-[#184fc2]';
+export const COUNTDOWN_CLASS = 'shrink-0 text-xs tabular-nums text-[#184fc2]';
 
 type StopRowProps = {
   stop: LiveStop;
@@ -179,10 +185,18 @@ type StopRowProps = {
 }
 
 /** The name's own classes, shared by the button and the plain-span form so the two are indistinguishable. */
-const STOP_NAME_CLASS = 'min-w-0 truncate text-xs';
+export const STOP_NAME_CLASS = 'min-w-0 truncate text-xs';
+
+/**
+ * Bold is the only thing marking a favourite, so these two are the whole distinction. Exported as constants
+ * rather than as the function below them: `react-refresh` allows a component module to export constants but
+ * not functions, and the legend needs the favourite half to draw a real favourite name.
+ */
+export const STOP_NAME_FAVOURITE_CLASS = 'font-bold text-gray-900';
+const STOP_NAME_PLAIN_CLASS = 'text-gray-600';
 
 function stopNameEmphasis(favourite: boolean): string {
-  return favourite ? 'font-bold text-gray-900' : 'text-gray-600';
+  return favourite ? STOP_NAME_FAVOURITE_CLASS : STOP_NAME_PLAIN_CLASS;
 }
 
 /**
@@ -247,6 +261,14 @@ function StopRow({ stop, y, favourite, countdown, countdownDown, onToggleFavouri
   );
 }
 
+/**
+ * The glyph a vehicle is drawn as, pointing the way it travels through the list. Its own component so the
+ * legend renders the real thing; the marker below adds the positioning and the hit target around it.
+ */
+export function VehicleTriangle({ down }: { down: boolean }) {
+  return <span className="text-[#184fc2]">{down ? '▼' : '▲'}</span>;
+}
+
 type VehicleMarkerProps = {
   vehicle: LiveVehicle;
   liveTrip: LiveTrip;
@@ -297,12 +319,13 @@ function VehicleMarker({ vehicle, liveTrip, y, selected, dimmed, onSelect }: Veh
         onClick={handleClick}
         aria-label={label}
         aria-pressed={selected}
-        className={`absolute -translate-x-1/2 -translate-y-1/2 cursor-pointer p-2 leading-none text-[#184fc2] ${
+        // Size and placement here, colour on the glyph itself — see VehicleTriangle.
+        className={`absolute -translate-x-1/2 -translate-y-1/2 cursor-pointer p-2 leading-none ${
           down ? 'ml-2' : '-ml-2'
         } ${selected ? 'text-sm' : 'text-[10px]'}`}
         style={{ left: `${AXIS_X_PERCENT}%` }}
       >
-        {down ? '▼' : '▲'}
+        <VehicleTriangle down={down} />
       </button>
       {!dimmed && (
         <button

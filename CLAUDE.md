@@ -469,6 +469,10 @@ pill. Truncated ends get a ⋮ at the very end of the axis with the stops inset 
   routine on the metro and on 117 at rush hour.
 - Focus toggle state is derived from the group: train enabled and defaulting on, metro locked on, buses locked
   off (no window). Switching group resets the flag to that group's default.
+- **An `(i)` button in the footer opens "Om vyn"** — the symbols, and more importantly the drawing's limits.
+  `Legend` lives in `components/common/legend/` and is shared with the departures and deviations panes; the
+  rows here render the real components, so the badge and the triangle in the modal are the same code the
+  schematic draws. Goal 2 step 4.
 - **A vehicle running late enough carries a badge inside its destination pill** — amber from 3 minutes, red
   from 10, nothing below and nothing for early running. The rule is `util/lateness.ts` and the drawing is
   `live-traffic-graph/lateness-badge/`; the two are split because the pill's `aria-label` must agree with the
@@ -908,31 +912,34 @@ implicit because the pill has no room to spell it.
 The aggregate line is still unspecified and independent of the badge: "+3 min i snitt (5 av 7 fordon)",
 stating its sample so a partial one is visible rather than implied. It can follow.
 
-**4. An info modal for the schematic.** The view has accumulated a private vocabulary — triangles, pills,
-a vertical ellipsis, bold stop names, and now two colours of lateness badge — and nothing on screen explains
-any of it. Same pattern as the departures pane: an `(i)` button opening a `ModalDialog` of legend rows.
+**4. An info modal for the schematic. — DONE, 2026-08-21.** An `(i)` button in the footer row of
+`views/live-traffic.tsx`, left of `Tillbaka till startsidan`, opening a `ModalDialog` titled "Om vyn": two
+`Legend` blocks — `Fordon` and `Linjen` — and an `Att tänka på` block of prose.
 
-- **The trigger goes in the footer row**, to the left of `Tillbaka till startsidan` in `views/live-traffic.tsx`.
-  That row is a bare `flex justify-end` holding one button today, so it needs the `flex items-center
-  space-x-1` wrapper the departures pane uses; DOM order then puts the icon on the left. The button itself is
-  `<SLButton onClick={...} thin><MdInfoOutline className="h-5 w-4" /></SLButton>`, copied exactly — this is
-  the third place it appears and it should stay indistinguishable from the other two.
-- **`Legend` has to move to `components/common/legend/` first.** It lives in `pane/departures/` today but is
-  already generic — it takes `legendData`, `title` and `useColumns` and knows nothing about departures. The
-  live view importing it across panes would be the wrong dependency. Its data file `legend-data.tsx` is
-  genuinely departures-specific and stays where it is; the live view gets its own alongside the graph.
-- **The legend must render the real components, not pictures of them.** `legend-data.tsx` builds its rows
-  from actual `LineJourney` and `ScanningUnderline` elements, which is what stops the legend drifting from
-  the UI it describes. `LatenessBadge` was extracted in step 3 for exactly this — render it, never a copy
-  of its markup.
-- **Cover the limits, not only the symbols.** The iconography is the easy half; the honest caveats are the
-  reason this is worth building. At minimum: stop spacing is schematic and not to scale, so screen distance
-  is not real distance and apparent speed is not real speed; the times are the timetable corrected by a
-  measured delay, not SL's own predictions; the delay is measured where the vehicle last passed a stop, so
-  it is a step that updates on arrival rather than continuously; no badge appears under 3 minutes and none
-  ever appears for early running; and a vehicle's drawn position can lag its true one, markedly so on the
-  trains, which is why the countdown is trustworthy when the triangle looks wrong.
-- Revisit it when freshness lands — that step adds a visual channel this modal will then be the only
+- **`Legend` moved to `components/common/legend/`.** It was in `pane/departures/` and already generic, and
+  the live view importing it across panes would have been the wrong dependency. **Three** call sites, not
+  one — the deviations pane imported it too, which only surfaced at the type-check. Both panes keep their
+  own `legend-data.tsx`; the live view has its own beside the graph.
+- **The rows render the real components.** `LatenessBadge` and a new `VehicleTriangle` are drawn directly,
+  and the pill, countdown and favourite-name classes are imported from the graph rather than restated. That
+  needed `PILL_CLASS` split into `PILL_SHAPE_CLASS` plus its positioning, since a legend row cannot carry
+  `absolute -translate-y-1/2`.
+- **Exported constants, not exported functions.** `react-refresh/only-export-components` is configured with
+  `allowConstantExport`, so a component module may export a constant but not a helper — which is why
+  `stopNameEmphasis` stayed private and `STOP_NAME_FAVOURITE_CLASS` came out of it.
+- **The caveats sit collapsed behind a `Detaljer` chevron**, a Headless UI `Disclosure`. The symbols answer
+  "what am I looking at" and belong open; the details answer "how far should I trust this" and are read
+  once, but open they are most of the modal. The chevron rotates via `group-data-open:` — which needs the
+  `group` class on the `DisclosureButton`, not on any wrapper.
+- **The caveats are the point, and they are prose rather than legend rows.** Five of them, in the order
+  they are most likely to mislead: the stops are not to scale, so screen distance and apparent speed mean
+  nothing; the times are the timetable corrected by a measured delay rather than SL's own predictions; the
+  delay steps when a vehicle reaches a stop rather than updating continuously; nothing is badged under 3
+  minutes or for early running; and a drawn position can lag the true one, markedly on the trains — so when
+  the triangle and the countdown disagree, the countdown is the one to trust. That last is what otherwise
+  makes someone distrust the whole view the first time they notice it unaided.
+- `scrollable` on the dialog, since the caveats do not fit a phone screen.
+- Revisit when freshness lands — that step adds a visual channel this modal will then be the only
   explanation of.
 
 **5. Freshness**, as redefined above.
