@@ -26,6 +26,14 @@ to return to that busstop when out and about. It is also used by a few close fri
 
 The app is hosted on GitHub Pages and built via GitHub Actions. SL APIs are called directly from the browser — no API keys required. It has a companion backend (`publicbackend`) that handles Google OAuth2 login, user management, and settings persistence for logged-in users.
 
+The backend has run on a Mac Mini at home (`api2.tarnvik.com`) since August 2026; Render and Supabase hosted it
+before that and are decommissioned, with no rollback target. Live traffic works in production only because of
+that move — Render's 512 MB cap was why it did not. The deployment is documented in `publicbackend`'s
+`CLAUDE.md`. One lesson from the cutover is worth keeping: **rollback insurance decays on its own** — once the
+old OAuth redirect URI was dropped and the old database went a day stale, "roll back to Render" was no longer
+one commit and would have discarded everything since. Decide when the insurance stops existing rather than
+assuming it still does.
+
 ## Architecture
 
 This is a React 19 + TypeScript + Vite + Tailwind CSS dashboard for Stockholm public transit (SL — Storstockholms Lokaltrafik). The UI is in Swedish. It calls SL's public integration APIs directly from the browser — no API keys required.
@@ -132,6 +140,10 @@ The pane is one form with one action. Two radio pairs name the ends of the journ
 - `URL_GET_TRAVEL_v2` takes a `TripOrigin` union (`coord` or `stop`) rather than positional lat/long. It
   replaced two builders that each inverted the pair — the coordinate triple is written long-first, and the two
   mistakes cancelled out.
+- **Sharing needs no code of its own.** A shared journey is the whole `Journey` object serialised, and
+  `SharedRouteView` renders it through the same `SldJourney` component, so a stop-to-stop trip round-trips
+  exactly as a `Härifrån` one does. Incidental benefit: a journey planned from a named stop embeds no GPS
+  position in the publicly readable `shared_route` payload.
 
 ### Aligning the routes and deviations panes (subgrid)
 
@@ -302,6 +314,10 @@ code: the feed's quirks, and the reasoning behind the live model and the schemat
 
 - **Static:** `https://opendata.samtrafiken.se/gtfs/sl/sl.zip`, published daily 03:00–07:00. Bronze tier,
   **50 calls/month** — which is why the DB is the durable cache and one download per day is a hard rule.
+  **Gate the work, not where the result is stored.** The profile gate that suppressed the in-memory dataset on
+  Render sat inside `rebuildDataset()`, so a parked deployment went on downloading `sl.zip` daily to the end —
+  roughly 62 calls against a 50-call quota, since the per-date guard is a DB row and two backends never
+  coordinated.
 - **Realtime, TripUpdates:** `https://opendata.samtrafiken.se/gtfs-rt/sl/TripUpdates.pb`, same key, same
   quota, its own `samtrafiken.gtfs-trip-updates-url`. Confirmed available on 2026-08-20 after this file had
   asserted for months that it did not exist, and polled alongside the positions since 2026-08-21. It reports
@@ -472,11 +488,18 @@ pill. Truncated ends get a ⋮ at the very end of the axis with the stops inset 
 - **An `(i)` button in the footer opens "Om vyn"** — the symbols, and more importantly the drawing's limits.
   `Legend` lives in `components/common/legend/` and is shared with the departures and deviations panes; the
   rows here render the real components, so the badge and the triangle in the modal are the same code the
-  schematic draws. See the completed lateness goal under Completed.
+  schematic draws.
 - **A vehicle running late enough carries a badge inside its destination pill** — amber from 3 minutes, red
   from 10, nothing below and nothing for early running. The rule is `util/lateness.ts` and the drawing is
   `live-traffic-graph/lateness-badge/`; the two are split because the pill's `aria-label` must agree with the
-  badge. Only an SL-measured delay is badged, never the geometric fallback — reasoning under Completed.
+  badge. **Only an SL-measured delay is badged**, never the geometric fallback: its sawtooth (see "Predicted
+  times") would walk a vehicle across the threshold once per segment, and not badging beats damping with
+  hysteresis.
+  - **The thresholds are display constants** — 3 min amber, 10 min red — from one weekday-morning snapshot,
+    deliberately not user settings and not a column. Using them tests them faster than measuring would: a
+    display constant is cheap and reversible. If they ever have to vary per line, `gtfs_monitored_route` is
+    the home rather than `user_settings` — it is already the per-group source of truth with a startup
+    consistency check, and how late a 117 runs is a property of the line, not an opinion of the viewer.
 - **Staleness dashes: one 8×2px dash under the destination per whole minute the drawn position is old**,
   capped at three. Rule in `util/staleness.ts`, drawing in `live-traffic-graph/staleness-dashes/`, split for
   the same reason the badge is. They state a fact about the drawing rather than warn about it, which is why
@@ -585,6 +608,13 @@ is clamped to ±30 min.
 
 **A delay of null is not a delay of zero.** Null means nothing could be measured; zero means the vehicle was
 measured and is on time. Never average or threshold the two together.
+
+**Which `TRIP_UPDATES` rows count as measured is decided by stop sequence, never by the clock.** The feed is
+an observation feed: rows for stops already passed carry a measurement, rows ahead restate the raw timetable
+as a zero. For a late vehicle a forward row's timetable time has usually already passed, so "the last row
+timed before now" reads that zero and reports the vehicle punctual — exactly for the vehicles this exists
+for. The boundary is therefore taken from where the geometry places the vehicle
+(`GtfsTripUpdate.delayAtOrBefore`).
 
 - **That moment is not the report's timestamp**, and the difference is the whole of `GtfsPositionAnchors`.
   The train feed repeats one position for minutes at a time and sometimes refreshes the timestamp on it
@@ -880,81 +910,6 @@ implied.
   a friend catching the 117. They give different numbers, so pick deliberately.
 - If it ever carries a threshold of its own, **hysteresis is not optional**: any threshold over a live value
   flickers on and off every poll for a vehicle sitting near it.
-
----
-
-## Completed
-
-The design notes worth keeping from these live in the GTFS chapter above. The rest is in the code.
-
-- **1 — FE/BE, Searching A → B.** The routes pane names both ends of the journey and searches on an explicit
-  `Sök`; the design notes are in "The routes pane query form" above. Sharing such a route needed no work of its
-  own: a shared journey is the whole `Journey` object serialised and `SharedRouteView` renders it through the
-  same `SldJourney` component, so a stop-to-stop trip round-trips exactly as a `Härifrån` one does.
-  - Incidental benefit: a journey planned from a named stop no longer embeds the sharer's GPS position in the
-    publicly readable `shared_route` payload.
-- **2 — FE/BE, Lateness on the live traffic view.** A vehicle running late enough carries a badge inside its
-  destination pill, and an `(i)` button opens "Om vyn" — the symbols, and the drawing's limits. Design notes
-  are in "Predicted times" and "The schematic" above; four things to remember without reading them:
-  - **The delay comes from `TripUpdates.pb`, which is an observation feed, not a prediction feed.** It says
-    how late a vehicle *was* at platforms it has passed. For trains every stop ahead restates the raw
-    timetable, so the boundary between measured and not is taken from the geometry's stop sequence and
-    **never from the clock** — a forward row's timetable time has usually already passed for a late vehicle,
-    which is exactly when reading it would report that vehicle punctual.
-  - **A null delay is not a zero.** Null means unmeasured, zero means measured and on time.
-  - **Only an SL-measured delay is badged**, never the geometric fallback — its sawtooth would walk a vehicle
-    across the threshold once per segment. Not badging beats damping with hysteresis.
-  - **The thresholds are display constants** — 3 min amber, 10 min red — from one weekday-morning snapshot,
-    deliberately not user settings and not a column. Using them tests them faster than measuring would: a
-    display constant is cheap and reversible. If they ever have to vary per line, `gtfs_monitored_route` is
-    the home rather than `user_settings` — it is already the per-group source of truth with a startup
-    consistency check, and how late a 117 runs is a property of the line, not an opinion of the viewer.
-
-  Freshness was part of this goal and is now goal 6; the aggregate figure is goal 7.
-- **6 — FE/BE, Staleness of the drawn position.** Dashes under a vehicle's destination saying how old its
-  drawn position is, so a triangle that lags reads as honest rather than broken. Design notes are in "The
-  schematic" above; the one to remember without reading them is that **a vehicle standing at a stop shows
-  nothing**, because its unchanged position is accurate rather than stale.
-- **A/B — BE, GTFS pipeline and in-memory dataset.** Nightly download → unzip → parse → rebuild dataset →
-  verify realtime feed. Five DB tables on natural GTFS keys; transaction design and the
-  `entityManager.detach(entry)` lock-avoidance pattern are in the `GtfsParseService` class Javadoc.
-- **C — BE/FE, Live traffic view.** `/live-traffic`: a schematic of the selected route group with live vehicles
-  on it, polled every 8 seconds.
-- **D — BE/FE, Favourite stops.** Up to 10 stops per user, marked in the settings dialog, rendered bold on the
-  schematic.
-- **F — BE/FE, Vehicle selection and arrival times.** Click a vehicle on the schematic: the others dim and
-  every stop ahead of it gets a countdown on its leader dash. A departure row for a monitored line opens the
-  view on that line. Design notes are in "Vehicle selection and stop times" and "Predicted times" above; the
-  one thing to remember without reading them is that **the times are the timetable corrected by a delay,
-  because nothing upstream publishes a predicted time.** Where that delay comes from changed when
-  TripUpdates was adopted; the correction design did not.
-- **G — BE/FE, Resolve a departure row to a specific vehicle.** Clicking an en-route departure opens the live
-  view with that vehicle selected, matched on content rather than id via
-  `GET /api/protected/gtfs/resolve-trip`. Design notes are in "Resolving a departure row to a vehicle" above;
-  the two things to remember without reading them are that **`stop_area.id` converts straight to a GTFS
-  parent station id** — the goal was written assuming no id bridge existed, and that turned out to be true
-  only of the *site* id — and that **rows that are not moving are not clickable**, because a planned
-  departure has no vehicle in the realtime feed to point at.
-
-- **H — FE/BE, About dialog.** "Om appen" in the nav menu opens a modal with the application name, the
-  running backend version from `GET /api/public/version`, and the same contact address the GDPR page
-  publishes. The version endpoint is public and reads `BuildProperties`, reporting `"unknown"` when the app
-  runs from a build without `build-info` — the same optional-bean handling the terminal dashboard's
-  `VersionItem` uses.
-
-- **E — BE/infra, Backend moved from Render to the home Mac Mini (August 2026).** `sl.tarnvik.com` now talks to
-  `api2.tarnvik.com`; the application code was unchanged, only where it runs. Render and Supabase are gone and
-  there is no rollback target. Live traffic works in production for the first time — Render's 512 MB cap was
-  why it did not. The deployment itself is documented in `publicbackend`'s `CLAUDE.md`.
-
-  Two lessons that outlived the move, because both are reusable:
-  - **A parked deployment is not an idle one.** Render kept downloading `sl.zip` daily to the very end: the
-    profile gate that suppressed the in-memory dataset sat inside `rebuildDataset()` rather than around the
-    download, and the per-date guard is a DB row, so two backends never coordinated — roughly 62 calls against
-    a 50-calls-per-month quota. Gate the *work*, not where the result is stored.
-  - **Rollback insurance decays on its own.** Once the old OAuth redirect URI was dropped and the old database
-    went a day stale, "roll back to Render" was no longer one commit and would have discarded everything since
-    cutover. Decide when the insurance stops existing rather than assuming it still does.
 
 ---
 
