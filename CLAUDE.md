@@ -472,11 +472,11 @@ pill. Truncated ends get a ⋮ at the very end of the axis with the stops inset 
 - **An `(i)` button in the footer opens "Om vyn"** — the symbols, and more importantly the drawing's limits.
   `Legend` lives in `components/common/legend/` and is shared with the departures and deviations panes; the
   rows here render the real components, so the badge and the triangle in the modal are the same code the
-  schematic draws. Goal 2 step 4.
+  schematic draws. See the completed lateness goal under Completed.
 - **A vehicle running late enough carries a badge inside its destination pill** — amber from 3 minutes, red
   from 10, nothing below and nothing for early running. The rule is `util/lateness.ts` and the drawing is
   `live-traffic-graph/lateness-badge/`; the two are split because the pill's `aria-label` must agree with the
-  badge. Only an SL-measured delay is badged, never the geometric fallback. Goal 2 step 3 has the reasoning.
+  badge. Only an SL-measured delay is badged, never the geometric fallback — reasoning under Completed.
 
 ### Vehicle selection and stop times
 
@@ -573,9 +573,23 @@ measured and is on time. Never average or threshold the two together.
   indistinguishable from a stale report, so its delay is frozen at the moment it stopped rather than growing
   while it waits — an understatement that self-corrects the instant it moves, traded against an overstatement
   of minutes that did not.
+- **Checked against platform signs on real journeys, 2026-08-20**: the schematic's countdowns agreed to
+  within about 30 s, SL's sign updating sooner. They were right *while the drawn positions were visibly
+  wrong*, which is exactly the design — the delay is frozen rather than inflated while a position repeats.
+  **Anchoring is settled; do not re-litigate it.**
 - **The anchoring above matters only to the geometric path now.** A measured delay is a platform reading and
   owes nothing to when a position was observed, so `TRIP_UPDATES` vehicles are unaffected by a stale report —
   which is most of them, and is why the trains improved most.
+- **The geometric fallback's residual error is a sawtooth, not staleness.** Its countdown runs pessimistic
+  just after a departure and corrects downward into the next station, once per segment. Two mechanisms push
+  the same way and both decay to zero at the station: `estimateDelay` interpolates scheduled time linearly
+  against straight-line distance, ignoring that an accelerating train has used more of its time budget than
+  of its distance; and a train position is quantised by track section rather than sampled by time, so a
+  report at a block's *start* places the train behind where it really is, by an amount proportional to block
+  length. **Never average a `GEOMETRY` delay across vehicles** — at any instant most are mid-segment, where
+  the bias is largest and always in the same direction, so the mean reads later than the network is. Inferred
+  from riding line 43 and untested; measuring at the last passed stop instead of interpolating would remove
+  it, which is what adopting `TRIP_UPDATES` did for every vehicle that has one.
 - **The geometry is not where the error was**, which is worth knowing before optimising it. Replaying
   `estimateDelay` against the real `shapes.txt` polyline for a full line 43 trip, for a train exactly on time,
   gives a median error of +1 s and a p99 of +19 s — the chord-instead-of-track approximation costs seconds.
@@ -705,345 +719,6 @@ carried out: what is left should be what helps future work, not a record of how 
 
 ## Goals, in order
 
-**2 - FE/BE, Lateness and freshness on the live traffic view.**
-**Unblocked on 2026-08-20**, when the anchoring fix was finally checked against platform signs on real
-journeys. (Numbered 2 because 1 belongs to a completed goal below.)
-
-Two numbers, deliberately different in kind, and the point is that they answer different questions:
-
-- **Lateness** is a fact about the *network*. Not about catching this train — the countdown already answers
-  that, and whether a train arriving in 15 minutes was due 8 minutes ago changes nothing about when to walk
-  to the platform. It answers "how is the system doing", and it is predictive: if everything is late now,
-  later will be worse. That makes it most valuable **in aggregate**, across a whole route group, rather than
-  per vehicle.
-- **Freshness** is a fact about *our knowledge*, not about the world. It says how much to trust everything
-  else on screen. It exists as a number only because `GtfsPositionAnchors` tracks the moment a position was
-  really observed; before that the code assumed every report was current and could not have asked.
-
-### What the journeys of 2026-08-20 established
-
-Four observations from riding line 43. They reshaped the goal more than the offline measurements did.
-
-1. **The countdowns are right.** Schematic times agreed with the platform signs to within about 30 s, SL's
-   sign updating sooner. The anchoring fix works, and it works *despite* the drawn positions being visibly
-   wrong — which is exactly its design: it freezes the delay rather than inflating it while a position
-   repeats. **Anchoring is settled; do not re-litigate it.**
-2. **Train positions are quantised by distance, not sampled by time.** The triangle jumps in large steps
-   between stations and in smaller, more frequent ones on the approach. A fixed-interval feed on a
-   decelerating train would give smaller jumps at the *same* rate — getting both means the report advances
-   when the train enters a new track section, and block sections shorten towards a station. This also
-   explains `speed` being 0.0 or ~-0.3 noise on every train while it is populated for buses: the train
-   position is signalling data, not GPS.
-3. **The residual train error is a sawtooth, not staleness.** The countdown runs pessimistic just after a
-   departure and corrects downward into the next station, once per segment. Two mechanisms push the same way
-   and both decay to zero at the station: `estimateDelay` interpolates scheduled time linearly against
-   straight-line distance, ignoring that an accelerating train has used more of its time budget than of its
-   distance; and a block-quantised position reported at the block's *start* places the train behind where it
-   really is, by an amount proportional to block length.
-4. **Buses are as good as they looked.** Continuous live GPS, positions correct. None of the above is about
-   them, and per-mode handling follows from that rather than from taste.
-
-Points 2 and 3 are inferred from watching one line and are **untested**. `rt_freshness.py` already walks
-consecutive report pairs, so recording jump distance and inter-update interval against distance-to-next-stop
-would confirm or kill 2 in a single rush hour.
-
-### Sketch to argue from, not a specification
-
-- **A number for lateness, a visual channel for freshness.** Lateness is a signed magnitude where the sign
-  matters and a minute is the meaningful unit; a colour would throw that away. Freshness is ordinal and
-  low-precision — trust it / mostly / don't — so it needs no digits and no space of its own.
-- **Freshness cannot be "seconds since the position was observed".** That was the plan, with per-mode
-  thresholds off the measured medians (2 s buses, 29 s trains). Observation 2 kills it: if updates are
-  quantised by distance, a train at line speed mid-section is *legitimately* over a minute old and one on
-  the approach is seconds old, with an identically healthy feed. A time threshold would therefore light up
-  most trains in the middle of the map and go dark near stations — brightest precisely where nothing is
-  wrong, quiet where the data is best. Two ways out, and the first is the recommendation:
-  - **Loss of contact only**, thresholded well above the longest plausible block traversal. Rare, and it
-    satisfies "show nothing when everything is fine" honestly rather than by luck.
-  - **Express it as distance rather than time** — uncertainty is roughly age times line speed, so "this
-    triangle is good to ±2 km". It shrinks naturally into the station, which is the true behaviour, and it
-    answers the question actually being asked: is the triangle where the train is?
-- **Show nothing when everything is fine.** Both indicators should be absent in the normal case rather than
-  reassuring, or they become decoration on an already dense schematic.
-- **Opacity is already spoken for.** Selecting a vehicle dims the others, so freshness cannot also be
-  opacity however well fading suits "we are losing sight of it". Desaturation, or a hollow triangle past a
-  threshold, stays orthogonal to the existing dimming.
-- **Round to whole minutes and suppress under a minute.** Train timetables are whole minutes and the
-  geometry is good to ~20 s, so anything finer is false precision. A trickle of `+0` markers is noise.
-- **Negatives are real, at least on buses.** The original note here said trains do not run early and a
-  negative delay is usually a coarse match. With a measured source that is only half true: trains bottomed
-  out at 0 s, but a bus was observed 109 s early at a timing point, and the metro 18 s. Suppress small
-  negatives if they read badly, but do not clamp them away as errors — on a bus the number is correct.
-- **An aggregate line for the group is probably the strongest part** — one figure over all vehicles on the
-  line answers the curiosity directly, where per-vehicle numbers serve a journey nobody is making. It was
-  also the *first* thing the geometry's mid-segment bias would have ruined, which is why sourcing the delay
-  from SL rather than fixing the arithmetic was the right order to do this in.
-
-### Work, in order
-
-**0. Establish where the delay should come from. — DONE, 2026-08-20.** The answer is `TripUpdates.pb`,
-which exists on our existing realtime key and which this project had spent months asserting did not. The
-probe is `publicbackend/scripts/rt_tripupdates.py` and the full finding is under "GTFS-RT TripUpdates Feed"
-in the backend `CLAUDE.md`. What matters here:
-
-- **It is an observation feed, not a prediction feed.** Stops already passed carry SL's own measured delay
-  to the second; every stop ahead carries `delay = 0` and a raw timetable time. So it supplies the delay
-  and nothing else — `GtfsPredictionUtil`'s timetable-plus-offset design survives intact, and feeding its
-  forward rows straight through would be *worse* than what is shipped today.
-- **It removes the sawtooth by construction**, along with the projection and the 1000 m guard: a platform
-  arrival measured by SL is not interpolated from anything, so there is no mid-segment bias for an
-  aggregate to inherit. The second hard dependency below is therefore discharged by the source rather than
-  by a fix, and "measure at the last passed stop" turns out to be what SL already does.
-- **Coverage is good but not total** — 76 of 84 monitored trips had a passed stop to report; the rest had
-  only just left their origin. A fallback is genuinely needed, not a formality.
-- Cost is one extra fetch per poll cycle: 24 calls/minute against the ~46 the quota sustains.
-
-*The instrument was wrong twice before it was right, which is worth remembering the next time a feed is
-probed.* `observed_delay()` first read `stop_updates[0]` — the trip's **origin**, not its latest stop — so
-the first delay distribution described how late each train had left an hour earlier. And the change
-detector fingerprinted the first three stop_time_updates, which for a vehicle mid-journey are past stops
-whose delays are final and never change again; it therefore reported 68% "static" for a feed that was
-updating normally. Both were only caught by reading one train's raw stop list against the wall clock.
-
-**The SL departures API is no longer needed for this**, but the observation that made it a candidate should
-survive: `Departure` carries both `scheduled` and `expected` (`src/types/sl-responses.ts`) and we have never
-used the pair. It remains the natural source if TripUpdates is ever withdrawn, and `GtfsTripMatchUtil`
-already joins a departure row to a `trip_id`. Two probe stops at the ends of a focus window cover every
-vehicle inside it, within SL's 60-minute horizon.
-
-**1. Make the delay explicit and nullable on the wire. — DONE, 2026-08-21.** `GtfsPredictionUtil.predict`
-now returns a `VehiclePrediction(delay, delaySource, stopPredictions)` instead of the stop times alone, and
-`LiveVehicle` carries all three plus `observedAt`, the anchored moment from `GtfsPositionAnchors`. On the
-wire: `delaySeconds` (nullable), `delaySource`, `observedAt`.
-
-- **A null delay is the whole point.** `estimateDelay` used to return `Duration.ZERO` both for a punctual
-  vehicle and for one whose projection exceeded `MAX_MATCH_METRES`; it now returns null for the second, and
-  `departuresAhead` applies `Duration.ZERO` in its place so the timetable is still served uncorrected. A
-  measured zero and an absent measurement are no longer the same value anywhere — see hard dependency one
-  below, which this discharges.
-- **`DelaySource` declares only what something produces.** `GEOMETRY` today, `TRIP_UPDATES` for step 2. SL
-  departures and a last-passed-stop reworking of the geometry are named in the enum's Javadoc as considered
-  and unimplemented, rather than as constants nothing can ever return.
-- **`rebase()` in `GtfsRealtimeService` was rebuilt from `toBuilder()`.** It listed each field on a fresh
-  builder, so cropping a focused view would have silently dropped every field added here. Cropping must
-  change how much is sent and nothing else.
-- **`observedAt` cannot be re-derived downstream** — only the anchor map knows a restamped position from a
-  fresh one — so it rides on the vehicle even though nothing reads it until step 5.
-
-**2. Fetch `TripUpdates.pb` and read the delay off the last passed stop. — DONE, 2026-08-21.**
-`SamtrafikenProvider.fetchTripUpdates()` is polled in the same cycle as the positions and cached with them in
-one `RealtimeSnapshot`, so the two views of a vehicle are never a cycle apart. `GtfsPredictionUtil.predict`
-prefers the measurement and falls back to the geometry, which is still needed — a vehicle that has only just
-left its origin has no passed platform to report. Backend mechanics are under "GTFS-RT TripUpdates Feed" in
-the backend `CLAUDE.md`; what belongs here is what the design turns on.
-
-- **The boundary is the stop sequence, never the clock — and this is the whole safety argument.** A row
-  ahead of the vehicle sits at its *timetable* time, which for a late vehicle has usually already passed, so
-  "the last row timed before now" reads that row's zero and reports the vehicle punctual. It fails exactly
-  for the vehicles worth badging. `GtfsPredictionUtil.measuredDelay` therefore takes the segment the geometry
-  already computed and asks `GtfsTripUpdate.delayAtOrBefore` for the last row at or before it. The probe
-  script's own `observed_delay()` uses the clock and is unsafe here; the application deliberately does not
-  follow it.
-- **Trains restate the timetable ahead; buses and the metro predict.** Measured 2026-08-21 over monitored
-  trips mid-journey: 0 of 15 trains had a real delay on a row ahead, against 7 of 7 buses and 42 of 42 metro
-  runs. The earlier "every stop ahead carries `delay = 0`" was a generalisation from one line 43 trip. Those
-  forward predictions are **unused and are a genuine improvement still on the table** — SL's own prediction
-  for the stop the vehicle is heading to, against our measurement at the stop behind it.
-- **No distance guard on the measured delay**, unlike the geometric one. The guard exists because
-  interpolating a scheduled time along a chord far from the track is meaningless; asking *which stops have
-  been passed* survives a poor projection easily. So the 6% of line 43 where the geometry gives up now gets
-  a delay after all, and the worst a bad match can do is serve a measurement a stop or two stale.
-- **A vehicle standing at a platform reads the stop before it.** It projects onto the segment it has just
-  finished, so its delay is one inter-stop interval stale even though SL has recorded the arrival. Advancing
-  to the next stop when a vehicle projects near it was the obvious fix and is wrong: a vehicle *approaching*
-  a stop looks identical, and that row is the timetable zero. Pinned by
-  `aVehicleStandingAtAPlatformReadsTheStopBeforeIt`.
-- **A trip updates failure costs the better number, not the view.** Positions take the poll cycle down with
-  them; trip updates return an empty map and every vehicle falls back to the geometry.
-- `verifyRealtimeFeed()` now checks both feeds separately, so one being down does not hide the state of the
-  other — the design question step 6 asked to settle. The notification itself is still step 6's.
-
-**3. Lateness display — per vehicle, inside the destination pill. — DONE, 2026-08-21.** Two levels and
-nothing below the lower one: **3–9 min amber, 10+ min red, 0–2 min no marker at all.** Early running gets no
-marker either — buses genuinely do run ahead of the timetable, but a negative number answers a question
-nobody watching this view is asking, and it is read against a timetable the user does not know by heart.
-
-The marker is a small badge inside the vehicle's destination pill — `Västerhaninge (4)` — carrying the whole
-minutes late as its only text. The colour is the level, the number is the magnitude, and the unit is
-implicit because the pill has no room to spell it.
-
-- **The rule lives in `util/lateness.ts`, not in the component.** `latenessMinutes()` decides whether
-  anything is shown at all and the badge only draws it, because the pill's `aria-label` has to reach the
-  same answer — the same reason `journey-state.ts` owns both the click rule and the grey-text rule.
-- **A fallback-sourced delay is not badged at all.** `latenessMinutes` requires
-  `delaySource === "TRIP_UPDATES"`. SL's measurement changes only when a vehicle passes a stop, so it is a
-  step function that holds for minutes and needs no hysteresis; the geometric estimate's sawtooth would walk
-  a vehicle across the threshold once per segment, which reads as a bug. Not badging beats damping.
-  **A null `delaySeconds` is likewise not a zero** and shows nothing.
-- **Rounded, not truncated**, so the number shown and the threshold that admitted it always agree —
-  truncating would let a vehicle 2:50 late pass a 3-minute test and then display "2".
-- **`PILL_CLASS` lost its `truncate`, and that is load-bearing.** The pill is capped at
-  `max-w-[30%]`/`max-w-[38%]`, so on a phone a long destination is already being clipped, and a badge inside
-  that truncating string is the first thing to go — exactly when it has something to say. The button is now
-  a flex row: `truncate` sits on a span holding the name, the badge is `shrink-0`. The approaching-count
-  pill has no such row and carries `truncate` itself.
-- **The `aria-label` spells out the unit** the badge leaves implicit, on both the pill and the triangle. A
-  colour on a nested span is all a screen reader would otherwise get.
-- **Both badges are ringed, and not in the same colour.** `bg-amber-400` with `ring-amber-950`,
-  `bg-red-500` with `ring-white/60`. Settled by looking at them, not by reasoning — every intermediate
-  state was put on screen against a temporary mockup that faked both levels on line 117.
-
-  A ring sits *outside* the badge, between it and the SL blue pill, so it has two neighbours to contrast
-  with, and no one colour serves both fills. White separates red, which otherwise abuts the blue as two
-  saturated mid-darks; on amber the same white laid a pale blue hairline beside a light yellow — a third hue
-  and no definition, which is what it was seen to do. A dark ring does the reverse, and would vanish into
-  the blue if it were used on red. **Ringing only red was tried and rejected**: it read as two different
-  components rather than as two states of one. `ring-amber-950` is the badge's own text colour;
-  `ring-amber-900` was the softer version and lost.
-- The lighter reds considered as alternatives all read as *less* urgent than the amber they escalate from,
-  which inverts the levels — the argument for a saturated red plus a ring rather than a paler one.
-- A dimmed vehicle loses its pill, so no other vehicle's lateness is visible while one is selected.
-  Consistent with the existing rule and accepted, but it does mean the line cannot be scanned for lateness
-  and read for times at the same time.
-- **The thresholds are display constants**, module-level in `util/lateness.ts` — not user settings and not a
-  column, per the open question above. They are one weekday-morning snapshot and the app is the feedback
-  loop: if 3 minutes marks every train on the line, that is obvious within a day of looking.
-
-The aggregate line is still unspecified and independent of the badge: "+3 min i snitt (5 av 7 fordon)",
-stating its sample so a partial one is visible rather than implied. It can follow.
-
-**4. An info modal for the schematic. — DONE, 2026-08-21.** An `(i)` button in the footer row of
-`views/live-traffic.tsx`, left of `Tillbaka till startsidan`, opening a `ModalDialog` titled "Om vyn": two
-`Legend` blocks — `Fordon` and `Linjen` — and an `Att tänka på` block of prose.
-
-- **`Legend` moved to `components/common/legend/`.** It was in `pane/departures/` and already generic, and
-  the live view importing it across panes would have been the wrong dependency. **Three** call sites, not
-  one — the deviations pane imported it too, which only surfaced at the type-check. Both panes keep their
-  own `legend-data.tsx`; the live view has its own beside the graph.
-- **The rows render the real components.** `LatenessBadge` and a new `VehicleTriangle` are drawn directly,
-  and the pill, countdown and favourite-name classes are imported from the graph rather than restated. That
-  needed `PILL_CLASS` split into `PILL_SHAPE_CLASS` plus its positioning, since a legend row cannot carry
-  `absolute -translate-y-1/2`.
-- **Exported constants, not exported functions.** `react-refresh/only-export-components` is configured with
-  `allowConstantExport`, so a component module may export a constant but not a helper — which is why
-  `stopNameEmphasis` stayed private and `STOP_NAME_FAVOURITE_CLASS` came out of it.
-- **The caveats sit collapsed behind a `Detaljer` chevron**, a Headless UI `Disclosure`. The symbols answer
-  "what am I looking at" and belong open; the details answer "how far should I trust this" and are read
-  once, but open they are most of the modal. The chevron rotates via `group-data-open:` — which needs the
-  `group` class on the `DisclosureButton`, not on any wrapper.
-- **The caveats are the point, and they are prose rather than legend rows.** Five of them, in the order
-  they are most likely to mislead: the stops are not to scale, so screen distance and apparent speed mean
-  nothing; the times are the timetable corrected by a measured delay rather than SL's own predictions; the
-  delay steps when a vehicle reaches a stop rather than updating continuously; nothing is badged under 3
-  minutes or for early running; and a drawn position can lag the true one, markedly on the trains — so when
-  the triangle and the countdown disagree, the countdown is the one to trust. That last is what otherwise
-  makes someone distrust the whole view the first time they notice it unaided.
-- `scrollable` on the dialog, since the caveats do not fit a phone screen.
-- Revisit when freshness lands — that step adds a visual channel this modal will then be the only
-  explanation of.
-
-**5. Freshness**, as redefined above.
-
-**6. Notify when the realtime feed check fails.** Independent of the chain above and doable at any point,
-but best done alongside step 2, which is already in `SamtrafikenProvider`.
-
-`GtfsPipelineService.verifyRealtimeFeed()` catches a failed check, logs at ERROR and swallows it, so the
-realtime feed going away is **silent** — the first sign is live traffic quietly empty, or someone reading
-the log. The static feed has no such gap: its failure aborts the pipeline and fires
-`PushoverProvider.sendGtfsPipelineErrorNotification`. The asymmetry is backwards from where the risk is,
-since the static key is loud precisely because 50 calls a month exhausts instantly, while the realtime key
-is the one carrying the upgraded quota.
-
-- **Notify from inside the existing catch; do not rethrow.** The swallow is correct and the Javadoc says
-  why — the static pipeline has already succeeded by that point and a realtime outage is no reason to call
-  it into question. The bug is only that nothing is *said*. `sendNotification` swallows its own failures
-  too, so a call there cannot turn a logged problem into a thrown one.
-- **It fires on every restart, not once a day.** `runPipeline()` calls `verifyRealtimeFeed()`
-  unconditionally, past the per-date download guard, and runs on `ApplicationReadyEvent` as well as the
-  05:00 cron. So restarting three times while investigating an outage sends three notifications. Acceptable
-  as it stands — production is a manually started foreground process and restarts are rare — but it is a
-  choice, and the alternative is to notify only from the scheduled run.
-- **Name the feed in the message.** After step 2 there are two realtime fetches on two URLs, and
-  "realtime feed failed" stops being enough to act on. A new `sendGtfsRealtimeErrorNotification(feed,
-  message)` rather than reusing the pipeline-error method, which is about phases and would misreport this
-  as a pipeline failure when the pipeline in fact succeeded.
-- Whether the check should cover TripUpdates as well as VehiclePositions is part of step 2's design, not
-  this one — but the two questions want answering together.
-
-**Hard dependency one — discharged by step 1.** `estimateDelay` returned `Duration.ZERO` both for a vehicle
-that was genuinely on time and for one whose projection exceeded `MAX_MATCH_METRES` and fell back to the raw
-timetable, and that was invisible on the wire. An aggregate built over those zeros would have read as a
-punctual network — confidently wrong, which is worse than absent — and line 43 hits the guard on 6% of its
-route (Bålsta–Bro–Kungsängen–Kallhäll, worst 1220 m), so it is not rare. The rule it leaves behind: **never
-count a null delay as a zero**, in an average, a threshold or a badge.
-
-**Hard dependency two — discharged by step 0 rather than fixed.** Kept because the reasoning still governs
-any fallback path, which is still the geometry: the sawtooth of observation 3 does not average away.
-At any instant **most vehicles are mid-segment**, where the bias is largest and always in the same
-direction, so a geometry-sourced aggregate would read the network as systematically later than it is. That
-is the same failure mode as the zeros arriving by a second route. Either fix the bias or source the delay
-elsewhere before computing any aggregate; per-vehicle display survives better, since 30–60 s mostly rounds
-away under a 3–5 min threshold — which is exactly where hysteresis stops being optional.
-
-*This was going to be fixed by measuring delay at the last passed stop instead of interpolating — no speed
-model, no block model, no straight-line approximation.* That turned out to be exactly what SL already
-publishes, measured at the platform rather than inferred from a position, so the fix arrived as a data
-source. Worth keeping in mind for the geometry fallback, where it is still the better arithmetic.
-
-*Open questions, to settle before building. The lateness ones are a guess to be tested by use — the app is
-the feedback loop.*
-
-- **What counts as late? — bounded, 2026-08-20, one weekday-morning snapshot.** Medians are small (TRAIN
-  27 s, BUS 22 s, METRO 19 s) and the tails are what matter: TRAIN p90 245 s, BUS p90 146 s, METRO p90 67 s.
-  At a **3 min** threshold, 15% of trains and 7% of buses are marked and no metro is; at 5 min, nothing at
-  all is. So 3 min is the candidate — visible without painting the line — and 5 min is too high to say
-  anything. Small samples (n = 13–43 per mode), so re-run `rt_tripupdates.py` across a few days before
-  freezing it. The metro barely moves at all, which is the real argument for per-mode thresholds here.
-- **Using the threshold tests it faster than measuring it.** If 3 min marks every train on the line, that is
-  obvious within a day of looking at the schematic — and it is a display constant, not a schema, so getting
-  it wrong is cheap and reversible. That is the argument for shipping a measured guess rather than building
-  something to derive it.
-- **Absolute minutes, or relative to headway?** 4 min late on a metro running every 3 min barely registers;
-  the same on a 15-minute bus is most of a headway. Absolute matches the stated interest — network health,
-  comparable across modes. Headway-relative is the better model of impact, and the more useful one to a
-  friend catching the 117. They give different numbers, so pick deliberately.
-- **Per vehicle type?** Yes for freshness, but no longer because the medians differ — because the *shape* of
-  the feed differs, quantised by distance for trains and by time for buses. Less obvious for lateness, where
-  the underlying question is whether "late" means the same thing on a commuter train and a suburban bus.
-- **Where do the thresholds live?** Recommendation: **not user settings**, at least at first — three modes
-  times two thresholds is six knobs nobody tunes twice, and it drags in a dialog, a column and a migration.
-  Ship measured defaults and let the moments you wish they were different be the evidence. If they must
-  vary, `gtfs_monitored_route` is the natural home rather than `user_settings`: it is already the per-group
-  source of truth, already carries per-group display config (`focus_start`, `focus_end`, `only_focused`)
-  with a startup consistency check, and gives per-line rather than merely per-mode granularity. How late a
-  117 typically runs is a property of the line, not an opinion of the person looking at it.
-- **Hysteresis is not optional.** Any threshold over a live value flickers on and off every 8-second poll
-  for a vehicle sitting near it. Show at 3, stop showing at 2 — or it reads as a bug. Rounding to whole
-  minutes hides some of this but not at the boundary, and the sawtooth walks a train across the boundary
-  once per segment. Cheap now, expensive once the display logic has grown.
-- **Static thresholds or adaptive?** Recommendation: measured constants, documented with the date and the
-  script that produced them. Self-calibrating thresholds sound better than they are — the first time
-  someone asks "why is that one amber" the answer should be readable, not a rolling distribution.
-- **Does the aggregate need history to be worth anything? — no, and say what it is instead.** "How it will
-  look later if everything is late now" is inherently temporal, and a single instantaneous median is only a
-  proxy for it. Ship the proxy: the figure means "how the line is doing right now", not a forecast, and the
-  wording on screen should not imply otherwise. Storing a history to do better was goal I, which is retired.
-
-**I - BE, Continuous statistics gathering for a baseline. Decided against, 2026-08-20. Do not build this.**
-A scheduled job sampling the realtime feed into delay and freshness distributions, so the thresholds goal 2
-needs would be measurements rather than guesses.
-
-Rejected because `rt_tripupdates.py` answers the same question in a single request, against SL's own
-measured platform delays rather than anything reconstructed here, and because a threshold that turns out
-wrong is a display constant — cheap and reversible. Set against that: a table, a Liquibase changeset, a
-scheduled job, a retention policy, and a standing exception to "nothing polls when nobody is watching", all
-to choose two numbers. Freshness stopped needing a distribution at all once observation 2 above turned it
-into a loss-of-contact check.
-
-What is genuinely lost is the trend over time, and the ability to ask "what fraction were over X" after the
-fact. Neither is needed to draw a marker on a triangle. If a trend is ever wanted as a feature in its own
-right, that is a new goal — not a revival of this one as plumbing for goal 2.
-
 **3 - FE/BE, Bus tracking with push notification.** The most personally useful of these.
 A schematic of bus 117 — which now exists — where the user marks a specific bus as the one they intend to catch,
 and the backend sends a push notification when it passes a designated trigger stop. The use case is knowing when
@@ -1060,6 +735,176 @@ integrating a map library (Leaflet or MapLibre) is part of this goal; the fronte
 - Unlike the schematic, this one genuinely needs a map. It also touches no GTFS data at all, so it is the one
   goal here that depends on nothing else in this file.
 
+**5 - BE/FE, Warn when a monitored line goes quiet.**
+Prompted by a real outage on 2026-08-21: bus 117 vanished from both the departures pane and the live traffic
+view while trains and the metro kept working. `scripts/bus_data_check.py` in the backend established within
+minutes that the fault was upstream — at Brommaplan, 176 and 177 had vehicles en route while 117 and eleven
+other lines had none, at the same stop at the same moment. The application said nothing at all; the view was
+simply empty, which looks exactly like a bug in it.
+
+**Notifying on a failed feed check would not have caught this**, which is why that idea is folded in below
+rather than being the answer. It notices a feed that fails to answer; this feed answered 200 and was full of
+trains and metro —
+it just had nothing to say about one line. So the unit of the check is the **monitored group**, never the feed
+and never "are there any vehicles at all".
+
+*The hard part is not the alarm, it is knowing what to expect.* "Quiet" means nothing without a baseline, and
+there are three ways to get one:
+
+- **From the timetable we already hold — the recommendation.** `gtfs_stop_time` and `calendar_dates` say how
+  many trips *should* be mid-journey right now: a trip is in progress when now falls between its first and
+  last stop time on an active service day. Compare that count against the vehicles reporting, per group. It
+  needs no new data, no history and no new table, and it is already in `GtfsDataset` — and it solves the
+  3 a.m. problem for free, because a line with nothing scheduled has no expectation to fall short of. On
+  2026-08-21 the timetable said six 117 departures between 14:21 and 14:45 and the feed had zero vehicles,
+  which is exactly the shape this detects.
+- **From observed history.** A rolling per-line baseline. Costs a table, a job, a retention policy and a
+  standing exception to "nothing polls when nobody is watching", to learn something the timetable already
+  states.
+- **Hardcoded per-line expectations.** "117 should have a bus out mid-day" is true and would work, but it is
+  a guess per line, it goes stale silently when a timetable changes, and it has to be re-derived for every
+  line ever added. The timetable is the same knowledge, kept current by the pipeline.
+
+*Where it runs is the awkward question, and it has a cheap answer first.*
+
+- **Piggyback on the existing poll loop before building anything scheduled.** The loop is request-driven by
+  design — nothing polls when nobody is watching the live view — so a check that runs inside it can only warn
+  while someone is looking. That is a real limit and also a fair trade: nobody is being misled by a view
+  nobody has open. Do this one first; it is nearly free.
+- **A scheduled check that runs unattended is the expensive version**, because it needs its own fetch and
+  therefore breaks the request-driven rule. Worth it only once the cheap version has proved the detection
+  logic is not noisy. If it is built, it belongs beside `verifyRealtimeFeed()` and should reuse
+  `PushoverProvider` — and the message must name the line, since "realtime data missing" is not actionable.
+- **Hysteresis is not optional.** A single poll with a gap is not an outage, and a line at the end of its
+  service day thins out legitimately. Require the shortfall to persist — some minutes, not some polls, so the
+  threshold does not change meaning if the poll interval does.
+
+*The status page.* Vehicles per line against trips expected, which is the check's own working shown plainly —
+the same numbers, so the page is how the rule gets tuned rather than a second implementation of it. Two
+possible homes, and they are not exclusive:
+
+- **The terminal dashboard on the Mac Mini is nearly free.** It already has `RealtimePollingItem`, items are
+  ordinary `@Component`s ordered by `@Order`, and adding one requires no frontend, no route and no endpoint.
+  It is also where "is this healthy" is already answered. Start here.
+- **A web page under `/admin`** reaches further — it can be looked at from a phone, which is where the
+  problem is usually noticed. More work: an endpoint, a view, a nav entry.
+
+*Also worth doing, and much smaller:* the departures pane already goes quiet in a specific way when this
+happens — every row falls back to `EXPECTED` with no `prediction_state`, so `isTrackableJourney` rejects them
+all and they render grey and unclickable. A line where *no* row is trackable is the same signal in a place the
+user is already looking, and saying so costs one line of text.
+
+**Both panes were confirmed correct during the outage**, which is the point worth remembering: the departures
+pane drew its six grey rows and the schematic drew its chain with no triangles, and each was the right
+rendering of the data it had. Neither was distinguishable from a broken one. Absence is this app's normal
+resting state by design — "show nothing when everything is fine" — so absence caused by an outage is invisible
+by construction, and no amount of care in the rendering fixes that. Only a count can.
+
+*The other half of the same silence: `verifyRealtimeFeed()` says nothing.* It catches a failed check, logs
+at ERROR and swallows it, so a realtime feed going away is silent — the first sign is live traffic quietly
+empty, or someone reading the log. The static feed has no such gap: its failure aborts the pipeline and fires
+`PushoverProvider.sendGtfsPipelineErrorNotification`. The asymmetry is backwards from where the risk is,
+since the static key is loud precisely because 50 calls a month exhausts instantly. Separate from the
+per-line check above — one notices a feed that will not answer, the other a feed that answers and says
+nothing about a line — but they want building together, and they share `PushoverProvider`.
+
+- **Notify from inside the existing catch; do not rethrow.** The swallow is correct and the Javadoc says why:
+  the static pipeline has already succeeded by that point and a realtime outage is no reason to call it into
+  question. The bug is only that nothing is *said*. `sendNotification` swallows its own failures too, so a
+  call there cannot turn a logged problem into a thrown one.
+- **It would fire on every restart, not once a day.** `runPipeline()` calls `verifyRealtimeFeed()`
+  unconditionally, past the per-date download guard, and runs on `ApplicationReadyEvent` as well as the 05:00
+  cron — so restarting three times while investigating an outage sends three notifications. Acceptable as it
+  stands, since production is a manually started foreground process and restarts are rare, but it is a
+  choice; the alternative is to notify only from the scheduled run.
+- **Name the feed in the message.** There are two realtime fetches on two URLs, and "realtime feed failed" is
+  not enough to act on. A new `sendGtfsRealtimeErrorNotification(feed, message)` rather than reusing the
+  pipeline-error method, which is about phases and would misreport this as a pipeline failure when the
+  pipeline in fact succeeded.
+
+*Open questions.*
+
+- **What shortfall counts?** Zero vehicles against several expected trips is unambiguous. One against four is
+  not — buses bunch, short turns end, and a trip that has not left its origin has no vehicle. Start at zero
+  against a non-zero expectation, which is the case actually observed, and widen only if it proves too deaf.
+- **Per group or per line?** The groups are the unit everywhere else, but 112 and 117 are separate groups
+  while 43 and 44 share one, so a group-level check would miss one train line going dark. Probably per line,
+  reported per group.
+- **How wrong is the "in progress" count?** It counts scheduled trips, and reality includes cancellations.
+  A morning of comparing the two numbers on a healthy day would say whether the gap is small enough to
+  threshold on — and that comparison is exactly what the status page above is for, which is an argument for
+  building the page before the alarm.
+
+**6 - FE/BE, Freshness on the live traffic view.**
+Split out of the completed lateness goal, which paired the two deliberately: lateness is a fact about the
+*network*, freshness a fact about *our knowledge* of it. Freshness says how much to trust everything else on
+screen, and it can be asked at all only because `GtfsPositionAnchors` tracks when a position was really
+observed rather than when the feed last stamped it.
+
+- **It cannot be "seconds since the position was observed"**, which was the original plan, with per-mode
+  thresholds off the measured medians (2 s buses, 29 s trains). Train positions are quantised by distance,
+  not sampled by time: the triangle jumps in large steps between stations and in smaller, more frequent ones
+  on the approach, which a fixed-interval feed on a decelerating train could not produce. So a train at line
+  speed mid-section is *legitimately* over a minute old and one on the approach is seconds old, with an
+  identically healthy feed. A time threshold would light up most trains in the middle of the map and go dark
+  near stations — brightest precisely where nothing is wrong. This also explains `speed` being 0.0 or ~-0.3
+  noise on every train while it is populated for buses: the train position is signalling data, not GPS.
+- Two ways out, the first recommended: **loss of contact only**, thresholded well above the longest plausible
+  block traversal — rare, and it earns "show nothing when everything is fine" honestly rather than by luck.
+  Or **express it as distance rather than time** — uncertainty is roughly age times line speed, so "this
+  triangle is good to ±2 km", which shrinks naturally into the station and answers the question actually
+  being asked: is the triangle where the train is?
+- **Opacity is already spoken for.** Selecting a vehicle dims the others, so freshness cannot also be opacity
+  however well fading suits "we are losing sight of it". Desaturation, or a hollow triangle past a threshold,
+  stays orthogonal to the existing dimming.
+- **Show nothing when everything is fine**, or it becomes decoration on an already dense schematic.
+- **Measured 2026-08-21, and it argues for retiring this goal.** Five minutes of polling, monitored
+  vehicles, age counted from when the coordinates last *changed* — which is exactly what `observedAt`
+  reports:
+
+  | mode | moved | restamped | frozen | median age | p90 | max |
+  |---|---|---|---|---|---|---|
+  | METRO | 544 | 94 | 543 | 41s | 175s | 297s |
+  | TRAIN | 104 | 184 | 282 | 32s | 112s | 195s |
+
+  Two things fall out. **The metro is not the live feed it was assumed to be** — it froze as often as the
+  trains and held positions longer, so this was never a trains-only problem. And **the distribution is
+  continuous from ten seconds to five minutes with no gap in it**, so there is nowhere for a
+  loss-of-contact threshold to sit: set it low and it marks half of all observations, set it above the
+  observed maximum and it never fires. That is the first bullet above, confirmed with numbers rather than
+  inferred from one line. (Sampled per observation rather than per vehicle, so a long freeze is counted
+  many times; the window also undercounts anything already stale when polling began.)
+- **Most of what this goal was for has already gone.** Freshness was meant to say how much to trust the
+  countdowns, and the countdowns no longer depend on position at all for any vehicle TripUpdates has
+  measured — which is most of them. What remains is a triangle that can be drawn in the wrong place, and
+  "Om vyn" already says so in words: when the triangle and the countdown disagree, trust the countdown.
+  Anchoring also makes a stale position fail *safely*, freezing the delay rather than inflating it.
+- If this is retired, **`LiveVehicle.observedAt` has no remaining consumer** and is a field on the wire
+  nothing reads. Either drop it or keep it deliberately as documentation of the anchoring.
+- **The "Om vyn" modal must gain a row for it** — that modal is the only explanation of this view's private
+  vocabulary, and this adds a visual channel to it.
+
+**7 - FE/BE, An aggregate lateness figure for a route group.**
+The last unbuilt piece of the lateness goal, and arguably its strongest part: one figure over all vehicles on
+the line — "+3 min i snitt (5 av 7 fordon)" — answers "how is the system doing" directly, where per-vehicle
+badges serve a journey nobody is making. It states its sample, so a partial one is visible rather than
+implied.
+
+- **Never count a null delay as a zero**, in an average, a threshold or a badge. Null means unmeasured, zero
+  means measured and punctual; an aggregate over the two describes a punctual network that does not exist,
+  which is confidently wrong and worse than absent.
+- **Never average a `GEOMETRY`-sourced delay either**, for the sawtooth reason under "Predicted times" above.
+  Exclude those vehicles and say how many were excluded, or fix the bias first.
+- **It is instantaneous, not a forecast**, and the wording on screen must not imply otherwise. "How it will
+  look later if everything is late now" is inherently temporal and a single median is only a proxy for it —
+  ship the proxy and say what it is.
+- **Absolute minutes, or relative to headway?** 4 min late on a metro running every 3 min barely registers;
+  the same on a 15-minute bus is most of a headway. Absolute matches the stated interest — network health,
+  comparable across modes — while headway-relative is the better model of impact and the more useful one to
+  a friend catching the 117. They give different numbers, so pick deliberately.
+- If it ever carries a threshold of its own, **hysteresis is not optional**: any threshold over a live value
+  flickers on and off every poll for a vehicle sitting near it.
+
 ---
 
 ## Completed
@@ -1072,6 +917,24 @@ The design notes worth keeping from these live in the GTFS chapter above. The re
   same `SldJourney` component, so a stop-to-stop trip round-trips exactly as a `Härifrån` one does.
   - Incidental benefit: a journey planned from a named stop no longer embeds the sharer's GPS position in the
     publicly readable `shared_route` payload.
+- **2 — FE/BE, Lateness on the live traffic view.** A vehicle running late enough carries a badge inside its
+  destination pill, and an `(i)` button opens "Om vyn" — the symbols, and the drawing's limits. Design notes
+  are in "Predicted times" and "The schematic" above; four things to remember without reading them:
+  - **The delay comes from `TripUpdates.pb`, which is an observation feed, not a prediction feed.** It says
+    how late a vehicle *was* at platforms it has passed. For trains every stop ahead restates the raw
+    timetable, so the boundary between measured and not is taken from the geometry's stop sequence and
+    **never from the clock** — a forward row's timetable time has usually already passed for a late vehicle,
+    which is exactly when reading it would report that vehicle punctual.
+  - **A null delay is not a zero.** Null means unmeasured, zero means measured and on time.
+  - **Only an SL-measured delay is badged**, never the geometric fallback — its sawtooth would walk a vehicle
+    across the threshold once per segment. Not badging beats damping with hysteresis.
+  - **The thresholds are display constants** — 3 min amber, 10 min red — from one weekday-morning snapshot,
+    deliberately not user settings and not a column. Using them tests them faster than measuring would: a
+    display constant is cheap and reversible. If they ever have to vary per line, `gtfs_monitored_route` is
+    the home rather than `user_settings` — it is already the per-group source of truth with a startup
+    consistency check, and how late a 117 runs is a property of the line, not an opinion of the viewer.
+
+  Freshness was part of this goal and is now goal 6; the aggregate figure is goal 7.
 - **A/B — BE, GTFS pipeline and in-memory dataset.** Nightly download → unzip → parse → rebuild dataset →
   verify realtime feed. Five DB tables on natural GTFS keys; transaction design and the
   `entityManager.detach(entry)` lock-avoidance pattern are in the `GtfsParseService` class Javadoc.
@@ -1083,8 +946,8 @@ The design notes worth keeping from these live in the GTFS chapter above. The re
   every stop ahead of it gets a countdown on its leader dash. A departure row for a monitored line opens the
   view on that line. Design notes are in "Vehicle selection and stop times" and "Predicted times" above; the
   one thing to remember without reading them is that **the times are the timetable corrected by a delay,
-  because nothing upstream publishes a predicted time.** Where that delay comes from changed under goal 2
-  and the correction design did not.
+  because nothing upstream publishes a predicted time.** Where that delay comes from changed when
+  TripUpdates was adopted; the correction design did not.
 - **G — BE/FE, Resolve a departure row to a specific vehicle.** Clicking an en-route departure opens the live
   view with that vehicle selected, matched on content rather than id via
   `GET /api/protected/gtfs/resolve-trip`. Design notes are in "Resolving a departure row to a vehicle" above;
