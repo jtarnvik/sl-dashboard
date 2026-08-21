@@ -469,6 +469,10 @@ pill. Truncated ends get a ⋮ at the very end of the axis with the stops inset 
   routine on the metro and on 117 at rush hour.
 - Focus toggle state is derived from the group: train enabled and defaulting on, metro locked on, buses locked
   off (no window). Switching group resets the flag to that group's default.
+- **A vehicle running late enough carries a badge inside its destination pill** — amber from 3 minutes, red
+  from 10, nothing below and nothing for early running. The rule is `util/lateness.ts` and the drawing is
+  `live-traffic-graph/lateness-badge/`; the two are split because the pill's `aria-label` must agree with the
+  badge. Only an SL-measured delay is badged, never the geometric fallback. Goal 2 step 3 has the reasoning.
 
 ### Vehicle selection and stop times
 
@@ -855,35 +859,51 @@ the backend `CLAUDE.md`; what belongs here is what the design turns on.
 - `verifyRealtimeFeed()` now checks both feeds separately, so one being down does not hide the state of the
   other — the design question step 6 asked to settle. The notification itself is still step 6's.
 
-**3. Lateness display — per vehicle, inside the destination pill.** Two levels and nothing below the lower
-one: **3–9 min amber, 10+ min red, 0–2 min no marker at all.** Early running gets no marker either. Buses
-genuinely do run ahead of the timetable, but a negative number answers a question nobody watching this view
-is asking, and it is read against a timetable the user does not know by heart.
+**3. Lateness display — per vehicle, inside the destination pill. — DONE, 2026-08-21.** Two levels and
+nothing below the lower one: **3–9 min amber, 10+ min red, 0–2 min no marker at all.** Early running gets no
+marker either — buses genuinely do run ahead of the timetable, but a negative number answers a question
+nobody watching this view is asking, and it is read against a timetable the user does not know by heart.
 
 The marker is a small badge inside the vehicle's destination pill — `Västerhaninge (4)` — carrying the whole
 minutes late as its only text. The colour is the level, the number is the magnitude, and the unit is
 implicit because the pill has no room to spell it.
 
-- **The badge must not live inside the truncating text.** `PILL_CLASS` carries `truncate` and the pill is
-  capped at `max-w-[30%]`/`max-w-[38%]`, so on a phone a long destination is already being clipped — append
-  the badge to that same string and it is the first thing to go, exactly when it has something to say. The
-  button becomes a flex row: `truncate` moves onto a span holding the name, the badge is `shrink-0`. The
-  name shortens, the badge always survives.
-- **Extend the pill's `aria-label`.** It is the only text a screen reader gets, and a colour on a nested
-  span says nothing. The unit that the badge leaves implicit belongs here, spelled out.
-- **Hysteresis is not needed from this source, and would be from the other.** SL's measured delay changes
-  only when the vehicle passes a stop, so it is a step function that holds for minutes and a vehicle near a
-  boundary does not oscillate across it every poll. The geometry fallback has no such property — its
-  sawtooth walks a vehicle across a threshold once per segment, which is the case the hysteresis note in the
-  open questions was written for. Prefer not badging a fallback-sourced delay at all over damping it.
-- **Red on `#184fc2` is the weak pairing.** Amber against the pill's blue is strong; red against it is two
-  saturated mid-darks abutting. Check it in the browser before settling — `ring-1 ring-white/60` on the
-  badge separates it from the pill whatever the hue.
+- **The rule lives in `util/lateness.ts`, not in the component.** `latenessMinutes()` decides whether
+  anything is shown at all and the badge only draws it, because the pill's `aria-label` has to reach the
+  same answer — the same reason `journey-state.ts` owns both the click rule and the grey-text rule.
+- **A fallback-sourced delay is not badged at all.** `latenessMinutes` requires
+  `delaySource === "TRIP_UPDATES"`. SL's measurement changes only when a vehicle passes a stop, so it is a
+  step function that holds for minutes and needs no hysteresis; the geometric estimate's sawtooth would walk
+  a vehicle across the threshold once per segment, which reads as a bug. Not badging beats damping.
+  **A null `delaySeconds` is likewise not a zero** and shows nothing.
+- **Rounded, not truncated**, so the number shown and the threshold that admitted it always agree —
+  truncating would let a vehicle 2:50 late pass a 3-minute test and then display "2".
+- **`PILL_CLASS` lost its `truncate`, and that is load-bearing.** The pill is capped at
+  `max-w-[30%]`/`max-w-[38%]`, so on a phone a long destination is already being clipped, and a badge inside
+  that truncating string is the first thing to go — exactly when it has something to say. The button is now
+  a flex row: `truncate` sits on a span holding the name, the badge is `shrink-0`. The approaching-count
+  pill has no such row and carries `truncate` itself.
+- **The `aria-label` spells out the unit** the badge leaves implicit, on both the pill and the triangle. A
+  colour on a nested span is all a screen reader would otherwise get.
+- **Both badges are ringed, and not in the same colour.** `bg-amber-400` with `ring-amber-950`,
+  `bg-red-500` with `ring-white/60`. Settled by looking at them, not by reasoning — every intermediate
+  state was put on screen against a temporary mockup that faked both levels on line 117.
+
+  A ring sits *outside* the badge, between it and the SL blue pill, so it has two neighbours to contrast
+  with, and no one colour serves both fills. White separates red, which otherwise abuts the blue as two
+  saturated mid-darks; on amber the same white laid a pale blue hairline beside a light yellow — a third hue
+  and no definition, which is what it was seen to do. A dark ring does the reverse, and would vanish into
+  the blue if it were used on red. **Ringing only red was tried and rejected**: it read as two different
+  components rather than as two states of one. `ring-amber-950` is the badge's own text colour;
+  `ring-amber-900` was the softer version and lost.
+- The lighter reds considered as alternatives all read as *less* urgent than the amber they escalate from,
+  which inverts the levels — the argument for a saturated red plus a ring rather than a paler one.
 - A dimmed vehicle loses its pill, so no other vehicle's lateness is visible while one is selected.
   Consistent with the existing rule and accepted, but it does mean the line cannot be scanned for lateness
   and read for times at the same time.
-- **The thresholds are display constants**, module-level in the graph component beside `AXIS_X_PERCENT` —
-  not user settings and not a column, per the open question above.
+- **The thresholds are display constants**, module-level in `util/lateness.ts` — not user settings and not a
+  column, per the open question above. They are one weekday-morning snapshot and the app is the feedback
+  loop: if 3 minutes marks every train on the line, that is obvious within a day of looking.
 
 The aggregate line is still unspecified and independent of the badge: "+3 min i snitt (5 av 7 fordon)",
 stating its sample so a partial one is visible rather than implied. It can follow.
@@ -903,9 +923,8 @@ any of it. Same pattern as the departures pane: an `(i)` button opening a `Modal
   genuinely departures-specific and stays where it is; the live view gets its own alongside the graph.
 - **The legend must render the real components, not pictures of them.** `legend-data.tsx` builds its rows
   from actual `LineJourney` and `ScanningUnderline` elements, which is what stops the legend drifting from
-  the UI it describes. So the lateness badge needs extracting as its own component in step 3 rather than
-  being inline JSX inside `VehicleMarker` — otherwise the legend has to reimplement it and the two diverge
-  the first time either is touched.
+  the UI it describes. `LatenessBadge` was extracted in step 3 for exactly this — render it, never a copy
+  of its markup.
 - **Cover the limits, not only the symbols.** The iconography is the easy half; the honest caveats are the
   reason this is worth building. At minimum: stop spacing is schematic and not to scale, so screen distance
   is not real distance and apparent speed is not real speed; the times are the timetable corrected by a

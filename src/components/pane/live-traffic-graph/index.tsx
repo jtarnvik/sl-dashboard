@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState } from 'react';
 
 import { LiveStop, LiveTrip, LiveVehicle, RouteData, RouteFocus } from '../../../types/backend';
+import { latenessLabel, latenessMinutes } from '../../../util/lateness.ts';
+import { LatenessBadge } from './lateness-badge';
 
 type LiveTrafficGraphProps = {
   routeData: RouteData | null;
@@ -86,8 +88,15 @@ function countdownLabel(departureEpochSeconds: number, now: number): string {
   return minutes <= 0 ? 'Nu' : `${minutes} min`;
 }
 
-/** Shared pill shape. Real vehicles and approaching counts differ only in colour. */
-const PILL_CLASS = 'absolute -translate-y-1/2 truncate rounded-full px-2 py-0.5 text-xs';
+/**
+ * Shared pill shape. Real vehicles and approaching counts differ only in colour.
+ * <p>
+ * Note what is *not* here: `truncate`. A vehicle pill is a flex row of a name and possibly a lateness badge,
+ * and truncating the row would clip the badge — which is the first thing to go on a phone, exactly when it
+ * has something to say. The name span carries `truncate` instead, so the name shortens and the badge always
+ * survives. The approaching pill has no such row and truncates itself.
+ */
+const PILL_CLASS = 'absolute -translate-y-1/2 rounded-full px-2 py-0.5 text-xs';
 
 /** A vehicle at a known position on the drawn chain. */
 const PILL_VEHICLE_CLASS = 'bg-[#184fc2] text-white';
@@ -139,7 +148,7 @@ function TruncationMarker({ y, approaching, fromBelow }: TruncationMarkerProps) 
       </span>
       {approaching > 0 && (
         <span
-          className={`${PILL_CLASS} ${PILL_APPROACHING_CLASS} max-w-[26%]`}
+          className={`${PILL_CLASS} ${PILL_APPROACHING_CLASS} max-w-[26%] truncate`}
           style={laneStyle(!fromBelow, APPROACHING_LANE_OFFSET_REM)}
         >
           +{approaching} på väg
@@ -258,11 +267,20 @@ type VehicleMarkerProps = {
  * <p>
  * A dimmed vehicle keeps its triangle but loses its label. That is not only decluttering: the upward lane
  * sits exactly where the leader dashes are, so leaving the labels up would put them on top of the very
- * countdowns the selection exists to show.
+ * countdowns the selection exists to show. It does mean the line cannot be scanned for lateness while a
+ * vehicle is selected, which is accepted.
+ * <p>
+ * The label carries a lateness badge when the vehicle is running late enough to be worth saying so — see
+ * `util/lateness.ts` for when that is. The badge sits beside the name rather than inside it, so a long
+ * destination shortens and the badge stays; and the `aria-label` says the same thing in words, since a
+ * colour on a nested span is all a screen reader would otherwise get.
  */
 function VehicleMarker({ vehicle, liveTrip, y, selected, dimmed, onSelect }: VehicleMarkerProps) {
   const down = isDownwards(vehicle, liveTrip);
   const destination = destinationName(vehicle, liveTrip);
+  const minutesLate = latenessMinutes(vehicle);
+  const label = `Visa tider för avgången mot ${destination}`
+    + (minutesLate === null ? '' : `, ${latenessLabel(minutesLate)}`);
 
   function handleClick(event: React.MouseEvent) {
     event.stopPropagation();
@@ -277,7 +295,7 @@ function VehicleMarker({ vehicle, liveTrip, y, selected, dimmed, onSelect }: Veh
       <button
         type="button"
         onClick={handleClick}
-        aria-label={`Visa tider för avgången mot ${destination}`}
+        aria-label={label}
         aria-pressed={selected}
         className={`absolute -translate-x-1/2 -translate-y-1/2 cursor-pointer p-2 leading-none text-[#184fc2] ${
           down ? 'ml-2' : '-ml-2'
@@ -290,14 +308,15 @@ function VehicleMarker({ vehicle, liveTrip, y, selected, dimmed, onSelect }: Veh
         <button
           type="button"
           onClick={handleClick}
-          aria-label={`Visa tider för avgången mot ${destination}`}
+          aria-label={label}
           aria-pressed={selected}
-          className={`${PILL_CLASS} ${PILL_VEHICLE_CLASS} cursor-pointer ${down ? 'max-w-[30%]' : 'max-w-[38%]'} ${
-            selected ? 'ring-2 ring-[#184fc2]/40' : ''
-          }`}
+          className={`${PILL_CLASS} ${PILL_VEHICLE_CLASS} flex items-center gap-1 cursor-pointer ${
+            down ? 'max-w-[30%]' : 'max-w-[38%]'
+          } ${selected ? 'ring-2 ring-[#184fc2]/40' : ''}`}
           style={laneStyle(down, VEHICLE_LANE_OFFSET_REM)}
         >
-          {destination}
+          <span className="truncate">{destination}</span>
+          {minutesLate !== null && <LatenessBadge minutes={minutesLate} />}
         </button>
       )}
     </div>
