@@ -41,7 +41,7 @@ jobs:
       - name: Set up Node
         uses: actions/setup-node@v7
         with:
-          node-version: '22'
+          node-version: '26.15.1'
           cache: npm
 
       # `npm ci` installs exactly what package-lock.json pins and fails if the two have drifted, which is
